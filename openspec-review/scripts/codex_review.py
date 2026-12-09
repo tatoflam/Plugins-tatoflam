@@ -1,0 +1,373 @@
+#!/usr/bin/env python3
+"""Mechanical steps of the openspec-codex-review skill.
+
+    codex_review.py prepare <repo> <change> [--base REF] [--max-rounds N]
+        Check codex, `openspec validate --strict`, the remote allow-list and the round
+        limit, then snapshot the working tree into a disposable git worktree.
+        Prints JSON: {"worktree", "round", "base", "change_dir"}.
+
+    codex_review.py run <repo> <change> --worktree WT --base REF [--timeout S]
+                        [--max-rounds N] [--codex-arg ARG ...]
+        Run `codex exec` inside WT with the adversarial prompt and the findings
+        schema, check the answer, and save it to
+        <repo>/openspec/changes/<change>/codex-review/round-<n>.json.
+        Prints JSON: {"round", "verdict", "counts", "saved", "log"}.
+
+    codex_review.py cleanup --worktree WT
+        Remove the worktree (only ones this script created).
+
+Exit codes: 0 ok, 2 refused (precondition), 3 codex run failed, 1 usage/internal error.
+Standard library only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+PLUGIN = Path(__file__).resolve().parent.parent
+SCHEMA = PLUGIN / "schemas" / "findings.schema.json"
+PROMPT = PLUGIN / "prompts" / "adversarial-review.md"
+WT_ROOT = Path(tempfile.gettempdir()) / "openspec-review"
+DEFAULT_ALLOW = [r"^(git@|https://|ssh://git@)(github\.com|gitlab\.com)[:/]tatoflam/"]
+ALLOWLIST_FILE = Path(
+    os.environ.get(
+        "OPENSPEC_REVIEW_ALLOWLIST",
+        Path.home() / ".config" / "openspec-review" / "allowed-remotes.txt",
+    )
+)
+CODEX_INSTALL_HELP = """\
+codex CLI が見つかりません。インストールとログインをしてから、もう一度呼んでください:
+  curl -fsSL https://chatgpt.com/codex/install.sh | sh   # 公式の手順（npm / Homebrew もあり）
+  codex login                                           # 「Sign in with ChatGPT」を選ぶ
+他のモデルで代わりに検証はしません。"""
+
+
+class Refused(Exception):
+    """A precondition failed; nothing was sent to Codex."""
+
+
+class CodexFailed(Exception):
+    """Codex ran but produced no usable answer."""
+
+
+def git(*args: str, cwd: Path, input_bytes: bytes | None = None, check: bool = True) -> str:
+    # 引数は固定のリスト（shell を通さない）。git / openspec / codex は利用者の PATH から引く
+    r = subprocess.run(  # noqa: S603
+        ["git", *args], cwd=cwd, input=input_bytes, capture_output=True, check=False  # noqa: S607
+    )
+    if check and r.returncode != 0:
+        raise RuntimeError(f"git {' '.join(args)} failed: {r.stderr.decode(errors='replace').strip()}")
+    return r.stdout.decode(errors="replace")
+
+
+def git_bytes(*args: str, cwd: Path) -> bytes:
+    r = subprocess.run(["git", *args], cwd=cwd, capture_output=True, check=True)  # noqa: S603, S607
+    return r.stdout
+
+
+def repo_root(repo: str) -> Path:
+    p = Path(repo).resolve()
+    try:
+        return Path(git("rev-parse", "--show-toplevel", cwd=p).strip())
+    except RuntimeError as e:
+        raise Refused(f"{repo} は git の repo ではありません") from e
+
+
+def change_dir(root: Path, change: str) -> Path:
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", change):
+        raise Refused(f"変更名が不正です: {change!r}")
+    d = root / "openspec" / "changes" / change
+    if not d.is_dir():
+        raise Refused(f"変更が見つかりません: {d}")
+    return d
+
+
+# ---------------------------------------------------------------- preconditions
+
+
+def check_codex() -> None:
+    if shutil.which("codex") is None:
+        raise Refused(CODEX_INSTALL_HELP)
+
+
+def check_validate(root: Path, change: str) -> None:
+    if shutil.which("openspec") is None:
+        raise Refused("openspec CLI が見つかりません")
+    r = subprocess.run(  # noqa: S603
+        ["openspec", "validate", change, "--strict", "--no-interactive"],  # noqa: S607
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if r.returncode != 0:
+        raise Refused(f"openspec validate {change} --strict が通りません。Codex は呼びません。\n{r.stdout}{r.stderr}")
+
+
+def allow_patterns() -> list[str]:
+    if not ALLOWLIST_FILE.is_file():
+        return DEFAULT_ALLOW
+    lines = ALLOWLIST_FILE.read_text().splitlines()
+    return [s.strip() for s in lines if s.strip() and not s.strip().startswith("#")]
+
+
+def check_allowed(root: Path) -> str:
+    url = git("remote", "get-url", "origin", cwd=root, check=False).strip()
+    if not url:
+        raise Refused("origin が無い repo には送りません（送信先の許可リストで判定できないため）")
+    for pat in allow_patterns():
+        if re.search(pat, url):
+            return url
+    raise Refused(
+        f"origin {url} は送信先の許可リストにありません。Codex に送ってよい repo なら、"
+        f"{ALLOWLIST_FILE} に 1 行 1 つの正規表現で足してください（tato の OK を取ってから）。"
+    )
+
+
+def review_dir(cdir: Path) -> Path:
+    return cdir / "codex-review"
+
+
+def next_round(cdir: Path, max_rounds: int) -> int:
+    done = len(list(review_dir(cdir).glob("round-*.json")))
+    n = done + 1
+    if n > max_rounds:
+        raise Refused(f"検証は {max_rounds} 回までです（済み: {done} 回）。残りの指摘は tato に判断を仰いでください。")
+    return n
+
+
+def default_base(root: Path) -> str:
+    for ref in ("origin/HEAD", "origin/main", "main", "origin/master", "master"):
+        if git("rev-parse", "--verify", "--quiet", ref, cwd=root, check=False).strip():
+            mb = git("merge-base", ref, "HEAD", cwd=root, check=False).strip()
+            if mb:
+                return mb
+    return git("rev-parse", "HEAD", cwd=root).strip()
+
+
+# ---------------------------------------------------------------- snapshot
+
+
+def snapshot(root: Path, change: str, n: int) -> Path:
+    git("worktree", "prune", cwd=root)
+    WT_ROOT.mkdir(parents=True, exist_ok=True)
+    parent = Path(tempfile.mkdtemp(prefix=f"{root.name}-{change}-r{n}-", dir=WT_ROOT))
+    wt = parent / "wt"
+    git("worktree", "add", "--detach", "--quiet", str(wt), "HEAD", cwd=root)
+    try:
+        diff = git_bytes("diff", "HEAD", "--binary", cwd=root)
+        if diff:
+            git("apply", "--whitespace=nowarn", "-", cwd=wt, input_bytes=diff)
+        untracked = git_bytes("ls-files", "--others", "--exclude-standard", "-z", cwd=root)
+        for rel in filter(None, untracked.decode().split("\0")):
+            src, dst = root / rel, wt / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            if src.is_symlink():
+                os.symlink(os.readlink(src), dst)
+            else:
+                shutil.copy2(src, dst)
+        git("add", "-A", cwd=wt)
+        git(
+            "-c", "user.name=openspec-review", "-c", "user.email=openspec-review@localhost",
+            "-c", "commit.gpgsign=false",
+            "commit", "--no-verify", "--allow-empty", "-q", "-m", "openspec-review snapshot",
+            cwd=wt,
+        )
+    except Exception:
+        remove_worktree(wt)
+        raise
+    return wt
+
+
+def remove_worktree(wt: Path) -> None:
+    wt = wt.resolve()
+    if WT_ROOT.resolve() not in wt.parents:
+        raise Refused(f"{wt} はこのスクリプトが作った worktree ではありません")
+    common = git("rev-parse", "--git-common-dir", cwd=wt, check=False).strip() if wt.is_dir() else ""
+    if common:
+        common_path = (wt / common).resolve()
+        git("--git-dir", str(common_path), "worktree", "remove", "--force", str(wt), cwd=WT_ROOT, check=False)
+        git("--git-dir", str(common_path), "worktree", "prune", cwd=WT_ROOT, check=False)
+    shutil.rmtree(wt.parent, ignore_errors=True)
+
+
+# ---------------------------------------------------------------- answer check
+
+
+def _type_ok(value: object, t: str) -> bool:
+    return {
+        "object": isinstance(value, dict),
+        "array": isinstance(value, list),
+        "string": isinstance(value, str),
+        "integer": isinstance(value, int) and not isinstance(value, bool),
+        "null": value is None,
+    }[t]
+
+
+def schema_errors(value: object, schema: dict, path: str = "$") -> list[str]:
+    """Check the subset of JSON Schema that findings.schema.json uses."""
+    errs: list[str] = []
+    types = schema.get("type")
+    if types is not None:
+        types = types if isinstance(types, list) else [types]
+        if not any(_type_ok(value, t) for t in types):
+            return [f"{path}: expected {'/'.join(types)}"]
+    if "enum" in schema and value not in schema["enum"]:
+        errs.append(f"{path}: {value!r} not in {schema['enum']}")
+    if isinstance(value, dict):
+        props = schema.get("properties", {})
+        for k in schema.get("required", []):
+            if k not in value:
+                errs.append(f"{path}: missing {k}")
+        if schema.get("additionalProperties") is False:
+            errs += [f"{path}: unexpected {k}" for k in value if k not in props]
+        for k, sub in props.items():
+            if k in value:
+                errs += schema_errors(value[k], sub, f"{path}.{k}")
+    if isinstance(value, list) and "items" in schema:
+        for i, item in enumerate(value):
+            errs += schema_errors(item, schema["items"], f"{path}[{i}]")
+    return errs
+
+
+def parse_answer(text: str) -> dict:
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as e:
+        raise CodexFailed(f"Codex の答えが JSON として読めません: {e}") from e
+    errs = schema_errors(data, json.loads(SCHEMA.read_text()))
+    if errs:
+        raise CodexFailed("Codex の答えが形に合いません:\n  " + "\n  ".join(errs[:20]))
+    return data
+
+
+# ---------------------------------------------------------------- codex run
+
+
+def build_prompt(change: str, base: str, n: int, max_rounds: int) -> str:
+    cdir = f"openspec/changes/{change}"
+    previous = ""
+    if n > 1:
+        previous = (
+            "## Previous rounds\n\n"
+            f"Earlier findings are in `{cdir}/codex-review/round-*.json`, and the engineer's response to each "
+            f"(fixed / rejected with a reason / not reproduced) is in `{cdir}/codex-review.md`. "
+            "For every item marked fixed, check that it is really fixed. For every item rejected or not "
+            "reproduced, check whether the reason holds; if it does not, report it again with stronger "
+            "evidence. Then look for new problems, including ones the fixes introduced."
+        )
+    return PROMPT.read_text().format(
+        change=change, change_dir=cdir, base=base, round=n, max_rounds=max_rounds, previous=previous
+    )
+
+
+def run_codex(wt: Path, prompt: str, timeout: int, extra: list[str]) -> tuple[str, Path]:
+    out = wt.parent / "last-message.json"
+    log = wt.parent / "codex.log"
+    cmd = [
+        "codex", "exec",
+        "--sandbox", "workspace-write",
+        "--ephemeral",
+        "--output-schema", str(SCHEMA),
+        "-o", str(out),
+        *extra,
+        "-",
+    ]
+    with log.open("wb") as logf:
+        proc = subprocess.Popen(  # noqa: S603 — cmd は固定の引数リスト
+            cmd, cwd=wt, stdin=subprocess.PIPE, stdout=logf, stderr=subprocess.STDOUT, start_new_session=True
+        )
+        try:
+            proc.communicate(prompt.encode(), timeout=timeout)
+        except subprocess.TimeoutExpired as e:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+            raise CodexFailed(f"Codex が {timeout} 秒の上限を超えたので止めました（ログ: {log}）") from e
+    if proc.returncode != 0:
+        raise CodexFailed(f"codex exec が終了コード {proc.returncode} で終わりました（ログ: {log}）")
+    if not out.is_file():
+        raise CodexFailed(f"Codex の最後のメッセージがありません（ログ: {log}）")
+    return out.read_text(), log
+
+
+# ---------------------------------------------------------------- commands
+
+
+def cmd_prepare(a: argparse.Namespace) -> dict:
+    root = repo_root(a.repo)
+    cdir = change_dir(root, a.change)
+    check_codex()
+    check_validate(root, a.change)
+    check_allowed(root)
+    n = next_round(cdir, a.max_rounds)
+    base = a.base and git("rev-parse", a.base, cwd=root).strip() or default_base(root)
+    wt = snapshot(root, a.change, n)
+    return {"worktree": str(wt), "round": n, "base": base, "change_dir": str(cdir)}
+
+
+def cmd_run(a: argparse.Namespace) -> dict:
+    root = repo_root(a.repo)
+    cdir = change_dir(root, a.change)
+    wt = Path(a.worktree).resolve()
+    if WT_ROOT.resolve() not in wt.parents or not wt.is_dir():
+        raise Refused(f"{wt} は prepare が作った worktree ではありません")
+    check_codex()
+    check_allowed(root)
+    n = next_round(cdir, a.max_rounds)
+    text, log = run_codex(wt, build_prompt(a.change, a.base, n, a.max_rounds), a.timeout, a.codex_arg or [])
+    data = parse_answer(text)
+    rdir = review_dir(cdir)
+    rdir.mkdir(exist_ok=True)
+    saved = rdir / f"round-{n}.json"
+    saved.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+    counts = {s: sum(f["severity"] == s for f in data["findings"]) for s in ("critical", "major", "minor")}
+    return {"round": n, "verdict": data["verdict"], "counts": counts, "saved": str(saved), "log": str(log)}
+
+
+def cmd_cleanup(a: argparse.Namespace) -> dict:
+    remove_worktree(Path(a.worktree))
+    return {"removed": a.worktree}
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    pp = sub.add_parser("prepare")
+    pp.add_argument("repo")
+    pp.add_argument("change")
+    pp.add_argument("--base")
+    pp.add_argument("--max-rounds", type=int, default=2)
+    pr = sub.add_parser("run")
+    pr.add_argument("repo")
+    pr.add_argument("change")
+    pr.add_argument("--worktree", required=True)
+    pr.add_argument("--base", required=True)
+    pr.add_argument("--timeout", type=int, default=900)
+    pr.add_argument("--max-rounds", type=int, default=2)
+    pr.add_argument("--codex-arg", action="append", help="extra argument for codex exec (repeatable)")
+    pc = sub.add_parser("cleanup")
+    pc.add_argument("--worktree", required=True)
+    a = p.parse_args(argv)
+    try:
+        result = {"prepare": cmd_prepare, "run": cmd_run, "cleanup": cmd_cleanup}[a.cmd](a)
+    except Refused as e:
+        print(json.dumps({"error": "refused", "message": str(e)}, ensure_ascii=False))
+        return 2
+    except CodexFailed as e:
+        print(json.dumps({"error": "codex_failed", "message": str(e)}, ensure_ascii=False))
+        return 3
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

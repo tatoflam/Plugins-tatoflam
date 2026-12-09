@@ -1,0 +1,9 @@
+{
+  "name": "openspec-review",
+  "version": "0.1.0",
+  "description": "Adversarial review of an OpenSpec change by a second model: after Claude applies a change, OpenAI Codex reviews it as a junior engineer's work in a disposable git worktree, runs things to find counter-evidence, and returns schema-bound findings that Claude reproduces before fixing or rejecting. Bounded rounds, allow-listed repos only.",
+  "author": { "name": "tatoflam" },
+  "repository": "https://github.com/tatoflam/Plugins-tatoflam",
+  "license": "MIT",
+  "keywords": ["openspec", "codex", "code-review", "adversarial-review", "verification"]
+}

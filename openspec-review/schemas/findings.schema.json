@@ -1,0 +1,54 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "openspec-codex-review findings",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["verdict", "summary", "commands_run", "findings"],
+  "properties": {
+    "verdict": {
+      "type": "string",
+      "enum": ["pass", "fail"],
+      "description": "fail if any critical or major finding exists"
+    },
+    "summary": {
+      "type": "string",
+      "description": "2-5 sentences: what was checked and the overall judgement"
+    },
+    "commands_run": {
+      "type": "array",
+      "description": "Every command actually executed during the review, in order",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["command", "exit_code", "note"],
+        "properties": {
+          "command": { "type": "string" },
+          "exit_code": { "type": ["integer", "null"] },
+          "note": { "type": "string", "description": "what it showed, one line" }
+        }
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "severity", "category", "file", "line", "claim", "evidence", "repro", "confidence"],
+        "properties": {
+          "id": { "type": "string", "description": "F1, F2, ... stable within this round" },
+          "severity": { "type": "string", "enum": ["critical", "major", "minor"] },
+          "category": {
+            "type": "string",
+            "enum": ["spec-mismatch", "missing-test", "edge-case", "security", "silent-failure", "other"]
+          },
+          "file": { "type": "string", "description": "repo-relative path, or empty string if not file-specific" },
+          "line": { "type": ["integer", "null"] },
+          "claim": { "type": "string", "description": "what is wrong, one or two sentences" },
+          "evidence": { "type": "string", "description": "the command(s) run and the relevant output, or the spec text contradicted" },
+          "repro": { "type": "string", "description": "exact steps or command to reproduce" },
+          "confidence": { "type": "string", "enum": ["high", "medium", "low"] }
+        }
+      }
+    }
+  }
+}
