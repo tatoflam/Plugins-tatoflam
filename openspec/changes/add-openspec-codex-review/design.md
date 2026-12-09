@@ -43,7 +43,9 @@
 - 元の作業ツリーの `git diff HEAD --binary` を worktree に `git apply` する
 - `git ls-files --others --exclude-standard` の未追跡ファイルを写す（無視されたファイルは写らない）
 - worktree の中で一時のコミットを作る（`--no-verify`、名前は `openspec-review`）。これで Codex は `git diff <base>..HEAD` だけで変更の全体を見られる。detached なのでブランチは増えない
-- `base` の既定は `origin/HEAD`（無ければ `main` / `master`）と HEAD の merge-base。`--base` で変えられる
+- `base` の既定は「変更のフォルダ `openspec/changes/<change>/` を最初に足した commit の親」（root の commit なら空の木）。変更のフォルダがまだ commit されていなければ、`origin/HEAD`（無ければ `main` / `master`）と HEAD の merge-base。`--base` で変えられる。merge-base だけにすると、main に commit・push した後は base = HEAD になり差分が空になるため
+- 差分が空なら prepare で止める（Codex に空の変更を見せて pass させない）
+- worktree の親フォルダ `$TMPDIR/openspec-review` は 0700 で作り、シンボリックリンクでないこと・自分の持ち物であることを確かめる（共有の `/tmp` での競合を防ぐ）
 - worktree は `$TMPDIR/openspec-review/<repo>-<change>-<n>` に置く。repo の外に置くので、元の repo の `git status` に出ない
 
 ### D4. 許可リスト
@@ -76,6 +78,7 @@
 - 機械の記録: `openspec/changes/<change>/codex-review/round-<n>.json`
 - 人の記録: `openspec/changes/<change>/codex-review.md`（Claude が書く。回ごとに指摘の一覧と処置）
 - 回数は既存の `round-*.json` の数で数える。上限は既定 2（`--max-rounds`）
+- 失敗した実行は `codex-review/failures.jsonl` に残し、同じ回の失敗が 2 回になったら止める（15 分の実行を際限なくやり直さない）
 - archive するとフォルダごと `changes/archive/` に移るので、記録も一緒に残る
 
 ## Risks / Trade-offs
@@ -86,3 +89,4 @@
 - [`codex exec` のフラグが版によって変わる] → 使うフラグは公式文書で確かめたものに絞る。インストール後に `--help` で確かめ、違えばスクリプトを直す
 - [worktree が残る（Claude が途中で止まった場合）] → `prepare` のたびに、同じ repo の古い openspec-review の worktree を `git worktree prune` で片付ける。`cleanup` を SKILL.md の必須の手順にする
 - [許可リストの判定が URL の書き方の違いで漏れる] → テストで ssh / https の両方を確かめる
+- [workspace-write のサンドボックスが worktree の外（元の repo の `.env` など）を読めるかは未確認。worktree の `.git` には元の repo の絶対パスが書いてある] → プロンプトで worktree の外を読むことを禁じる。5.2 でサンドボックスの読み取り範囲を確かめ、読めるなら tato に伝える

@@ -28,6 +28,7 @@ import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -47,7 +48,7 @@ ALLOWLIST_FILE = Path(
 CODEX_INSTALL_HELP = """\
 codex CLI が見つかりません。インストールとログインをしてから、もう一度呼んでください:
   curl -fsSL https://chatgpt.com/codex/install.sh | sh   # 公式の手順（npm / Homebrew もあり）
-  codex login                                           # 「Sign in with ChatGPT」を選ぶ
+  codex                                                 # 初回の起動で「Sign in with ChatGPT」を選ぶ
 他のモデルで代わりに検証はしません。"""
 
 
@@ -137,15 +138,51 @@ def review_dir(cdir: Path) -> Path:
     return cdir / "codex-review"
 
 
+MAX_FAILED_ATTEMPTS = 2
+
+
+def failures(cdir: Path, n: int) -> int:
+    log = review_dir(cdir) / "failures.jsonl"
+    if not log.is_file():
+        return 0
+    return sum(json.loads(line).get("round") == n for line in log.read_text().splitlines() if line.strip())
+
+
+def record_failure(cdir: Path, n: int, message: str) -> None:
+    review_dir(cdir).mkdir(exist_ok=True)
+    with (review_dir(cdir) / "failures.jsonl").open("a") as f:
+        f.write(json.dumps({"round": n, "message": message}, ensure_ascii=False) + "\n")
+
+
 def next_round(cdir: Path, max_rounds: int) -> int:
     done = len(list(review_dir(cdir).glob("round-*.json")))
     n = done + 1
     if n > max_rounds:
         raise Refused(f"検証は {max_rounds} 回までです（済み: {done} 回）。残りの指摘は tato に判断を仰いでください。")
+    if failures(cdir, n) >= MAX_FAILED_ATTEMPTS:
+        raise Refused(
+            f"{n} 回目の検証は {MAX_FAILED_ATTEMPTS} 回失敗しています（{review_dir(cdir) / 'failures.jsonl'}）。"
+            "原因を tato に伝えて判断を仰いでください。"
+        )
     return n
 
 
-def default_base(root: Path) -> str:
+EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+
+
+def default_base(root: Path, change: str) -> str:
+    """Parent of the commit that first added the change folder; else the merge-base.
+
+    After the change is committed (even pushed to main), the merge-base with origin is
+    HEAD itself and the review would see an empty diff, so start from before propose.
+    """
+    added = git(
+        "log", "--diff-filter=A", "--format=%H", "--", f"openspec/changes/{change}/", cwd=root, check=False
+    ).split()
+    if added:
+        first = added[-1]
+        parent = git("rev-parse", "--verify", "--quiet", f"{first}^", cwd=root, check=False).strip()
+        return parent or EMPTY_TREE
     for ref in ("origin/HEAD", "origin/main", "main", "origin/master", "master"):
         if git("rev-parse", "--verify", "--quiet", ref, cwd=root, check=False).strip():
             mb = git("merge-base", ref, "HEAD", cwd=root, check=False).strip()
@@ -157,9 +194,20 @@ def default_base(root: Path) -> str:
 # ---------------------------------------------------------------- snapshot
 
 
-def snapshot(root: Path, change: str, n: int) -> Path:
+def wt_root() -> Path:
+    """Our private parent directory for worktrees: owned by us, not a symlink, mode 0700."""
+    WT_ROOT.mkdir(mode=0o700, exist_ok=True)
+    st = os.lstat(WT_ROOT)
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
+        raise Refused(f"{WT_ROOT} が自分の持ち物のフォルダではありません（シンボリックリンクか、他の利用者のもの）")
+    if st.st_mode & 0o077:
+        os.chmod(WT_ROOT, 0o700)
+    return WT_ROOT
+
+
+def snapshot(root: Path, change: str, n: int, base: str) -> Path:
     git("worktree", "prune", cwd=root)
-    WT_ROOT.mkdir(parents=True, exist_ok=True)
+    wt_root()
     parent = Path(tempfile.mkdtemp(prefix=f"{root.name}-{change}-r{n}-", dir=WT_ROOT))
     wt = parent / "wt"
     git("worktree", "add", "--detach", "--quiet", str(wt), "HEAD", cwd=root)
@@ -182,6 +230,8 @@ def snapshot(root: Path, change: str, n: int) -> Path:
             "commit", "--no-verify", "--allow-empty", "-q", "-m", "openspec-review snapshot",
             cwd=wt,
         )
+        if not git("diff", "--name-only", base, "HEAD", cwd=wt).strip():
+            raise Refused(f"base {base[:12]} からの差分が空です。--base で変更の前の commit を指定してください")
     except Exception:
         remove_worktree(wt)
         raise
@@ -309,8 +359,8 @@ def cmd_prepare(a: argparse.Namespace) -> dict:
     check_validate(root, a.change)
     check_allowed(root)
     n = next_round(cdir, a.max_rounds)
-    base = a.base and git("rev-parse", a.base, cwd=root).strip() or default_base(root)
-    wt = snapshot(root, a.change, n)
+    base = git("rev-parse", a.base, cwd=root).strip() if a.base else default_base(root, a.change)
+    wt = snapshot(root, a.change, n, base)
     return {"worktree": str(wt), "round": n, "base": base, "change_dir": str(cdir)}
 
 
@@ -323,8 +373,12 @@ def cmd_run(a: argparse.Namespace) -> dict:
     check_codex()
     check_allowed(root)
     n = next_round(cdir, a.max_rounds)
-    text, log = run_codex(wt, build_prompt(a.change, a.base, n, a.max_rounds), a.timeout, a.codex_arg or [])
-    data = parse_answer(text)
+    try:
+        text, log = run_codex(wt, build_prompt(a.change, a.base, n, a.max_rounds), a.timeout, a.codex_arg or [])
+        data = parse_answer(text)
+    except CodexFailed as e:
+        record_failure(cdir, n, str(e))
+        raise
     rdir = review_dir(cdir)
     rdir.mkdir(exist_ok=True)
     saved = rdir / f"round-{n}.json"

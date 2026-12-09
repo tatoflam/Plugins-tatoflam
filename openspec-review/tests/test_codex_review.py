@@ -173,7 +173,7 @@ class Prepare(Base):
         (self.bin / "codex").unlink()
         code, out = self.prepare(PATH=f"{self.bin}:/usr/bin:/bin")
         self.assertEqual(code, 2)
-        self.assertIn("codex login", out["message"])
+        self.assertIn("Sign in with ChatGPT", out["message"])
 
     def test_snapshot_contents_and_original_untouched(self):
         before = self.status()
@@ -189,8 +189,49 @@ class Prepare(Base):
         self.assertEqual(
             sh("git", "rev-parse", "HEAD", cwd=self.repo), head
         )
-        diff = sh("git", "diff", "--name-only", f"{out['base']}..HEAD", cwd=wt).split()
-        self.assertEqual(sorted(diff), ["app.py", "new_module.py"])
+        diff = sh("git", "diff", "--name-only", out["base"], "HEAD", cwd=wt).split()
+        # the change folder is in the root commit, so the base is the empty tree
+        self.assertEqual(sorted(diff), [".gitignore", "app.py", "new_module.py", "openspec/changes/add-thing/proposal.md"])
+
+    def test_committed_and_pushed_change_still_has_a_diff(self):
+        # propose + apply committed on main, nothing uncommitted: base must predate the change
+        r = self.repo
+        init = sh("git", "rev-parse", "HEAD", cwd=r).strip()
+        (r / "openspec" / "changes" / "later").mkdir()
+        (r / "openspec" / "changes" / "later" / "proposal.md").write_text("# later\n")
+        sh("git", "add", "-A", cwd=r)
+        sh("git", "commit", "-q", "-m", "propose later", cwd=r)
+        (r / "impl.py").write_text("Y = 2\n")
+        sh("git", "add", "impl.py", cwd=r)
+        sh("git", "commit", "-q", "-m", "apply later", cwd=r)
+        sh("git", "update-ref", "refs/remotes/origin/main", "HEAD", cwd=r)  # as if pushed
+        code, out = self.cli("prepare", str(r), "later")
+        self.assertEqual(code, 0, out)
+        self.worktrees.append(out["worktree"])
+        self.assertEqual(out["base"], init)
+        names = sh("git", "diff", "--name-only", out["base"], "HEAD", cwd=out["worktree"]).split()
+        self.assertIn("impl.py", names)
+        self.assertIn("openspec/changes/later/proposal.md", names)
+
+    def test_change_in_root_commit_uses_empty_tree(self):
+        code, out = self.prepare()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out["base"], cr.EMPTY_TREE)
+
+    def test_empty_diff_refused(self):
+        sh("git", "add", "-A", cwd=self.repo)
+        sh("git", "commit", "-q", "-m", "wip", cwd=self.repo)
+        code, out = self.cli("prepare", str(self.repo), "add-thing", "--base", "HEAD")
+        self.assertEqual(code, 2)
+        self.assertIn("差分が空", out["message"])
+        self.assertEqual(os.listdir(self.tmp / "t" / "openspec-review"), [])
+
+    def test_symlinked_worktree_root_refused(self):
+        (self.tmp / "elsewhere").mkdir()
+        os.symlink(self.tmp / "elsewhere", self.tmp / "t" / "openspec-review")
+        code, out = self.prepare()
+        self.assertEqual(code, 2)
+        self.assertIn("シンボリックリンク", out["message"])
 
     def test_third_round_refused(self):
         rd = self.repo / "openspec" / "changes" / "add-thing" / "codex-review"
@@ -254,7 +295,16 @@ class Run(Base):
             with self.subTest(mode=mode):
                 code, out, _ = self.run_review(FAKE_CODEX_MODE=mode)
                 self.assertEqual(code, 3)
-                self.assertFalse((self.repo / "openspec" / "changes" / "add-thing" / "codex-review").exists())
+                rd = self.repo / "openspec" / "changes" / "add-thing" / "codex-review"
+                self.assertEqual(sorted(p.name for p in rd.iterdir()), ["failures.jsonl"])
+
+    def test_failed_attempts_are_limited(self):
+        for _ in range(2):
+            code, _, _ = self.run_review(FAKE_CODEX_MODE="bad")
+            self.assertEqual(code, 3)
+        code, out = self.prepare()
+        self.assertEqual(code, 2)
+        self.assertIn("失敗", out["message"])
 
     def test_timeout_kills_and_fails(self):
         code, out, _ = self.run_review(FAKE_CODEX_MODE="sleep", timeout="2")

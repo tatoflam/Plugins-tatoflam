@@ -43,6 +43,14 @@ Codex は、作業ツリーのいまの状態を写した使い捨ての git wor
 - **WHEN** 元の作業ツリーに `.gitignore` で無視された `.env` がある
 - **THEN** worktree に `.env` は無い
 
+#### Scenario: Committed and pushed change is still reviewed
+- **WHEN** propose と apply がどちらも main に commit・push 済みで、未コミットの変更が無い
+- **THEN** Codex が見る差分は、変更のフォルダを最初に足した commit の前からの差分であり、空ではない
+
+#### Scenario: Empty diff is refused
+- **WHEN** base から worktree の HEAD までの差分が空
+- **THEN** Codex は呼ばれず、base を指定し直すよう示される
+
 #### Scenario: Original tree is untouched
 - **WHEN** Codex が worktree の中でファイルを書き換える
 - **THEN** 元の作業ツリーのファイル・インデックス・ブランチは変わらない
@@ -74,11 +82,15 @@ Claude は Codex の指摘を鵜呑みにしてはならない（MUST NOT）。�
 - **THEN** Claude は直さず、試したことを添えて「再現できなかった」と記録する
 
 ### Requirement: Review rounds are bounded
-1 つの変更につき、Codex の検証は既定で 2 回までとしなければならない（MUST）。2 回目の後に critical の指摘が「直した」以外の処置で残っていれば、Claude はそれ以上回さず、残りを tato に示して判断を仰ぐ。
+1 つの変更につき、Codex の検証は既定で 2 回までとしなければならない（MUST）。2 回目の後に critical か major の指摘が「直した」以外の処置で残っていれば、Claude はそれ以上回さず、残りを tato に示して判断を仰ぐ。失敗した実行（時間切れ・形の崩れ）も数え、同じ回の失敗が 2 回になったらそれ以上やり直さない。
 
 #### Scenario: Third round is refused
 - **WHEN** 同じ変更で 3 回目の検証を求める
 - **THEN** 検証は始まらず、上限に達したことが示される
+
+#### Scenario: Repeated failures stop retries
+- **WHEN** 同じ回の実行が 2 回失敗している
+- **THEN** 3 回目の実行は始まらず、tato に判断を仰ぐよう示される
 
 ### Requirement: The review is optional and leaves archive unchanged
 この検証は任意であり、`openspec archive` の動きを変えてはならない（MUST NOT）。他の repo の `.claude/` や OpenSpec が生成したファイルを書き換えずに使えなければならない。

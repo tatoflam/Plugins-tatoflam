@@ -30,7 +30,7 @@ apply が終わったら、次を呼びます:
 
 0. プラグインを入れる: `/plugin install openspec-review --marketplace tatoflam/Plugins-tatoflam`
 1. Codex CLI を入れます。公式の手順は `curl -fsSL https://chatgpt.com/codex/install.sh | sh` です（npm / Homebrew もあります）
-2. `codex login` を実行し、「Sign in with ChatGPT」を選びます。ChatGPT のプランの枠で動くので、API の従量課金はかかりません
+2. Codex にログインします（初回の起動で「Sign in with ChatGPT」を選びます。`codex login` というコマンドもあるはずですが、`codex --help` で確かめてください）。ChatGPT のプランの枠で動くので、API の従量課金はかかりません
 3. `codex exec --help` で、次の節のフラグが今の版にあるか確かめます
 
 ## Codex の呼び方
@@ -41,8 +41,9 @@ worktree の中で次を実行し、プロンプトは stdin から渡します:
 codex exec --sandbox workspace-write --ephemeral --output-schema schemas/findings.schema.json -o <tmp>/last-message.json -
 ```
 
-- **確かめたこと**（公式文書）: `exec`、stdin のプロンプト（`-`）、`--sandbox workspace-write`、`--ephemeral`、`--output-schema`、`-o`
+- 公式文書（非対話モードのページ）で読んだもの: `exec`、stdin のプロンプト（`-`）、`--sandbox workspace-write`、`--ephemeral`、`--output-schema`、`-o`。ただしページの後半は要約でしか読めていないので、インストール後に `codex exec --help` と突き合わせます
 - **まだ確かめていないこと**:
+  - workspace-write のサンドボックスが worktree の外を読めるか（読めるなら、元の repo の `.env` も Codex から見えうる）
   - workspace-write でネットワークが既定で使えるか
   - モデルと reasoning effort の指定方法
   - 既定のモデル
@@ -62,12 +63,12 @@ Codex に見せると、その repo のコードと成果物が OpenAI に送ら
 # 会社の repo は、送ってよいと決めたものだけを個別に足す
 ```
 
-`.gitignore` で無視されたファイル（`.env` など）は worktree に写らないので、Codex には見えません。
+`.gitignore` で無視されたファイル（`.env` など）は worktree に**写しません**。ただし、サンドボックスが worktree の外を読めるかどうかは未確認です（上の「まだ確かめていないこと」）。プロンプトでは worktree の外を読むことを禁じています。
 
 ## 費用
 
 - ChatGPT のプラン（Plus / Pro など）でログインしていれば、プランの枠を使います。枠には 5 時間ごとと週ごとの上限があります
-- 1 回の上限は 15 分（`--timeout`）です。1 つの変更につき最大 2 回までです（`--max-rounds`）
+- 1 回の上限は 15 分（`--timeout`）です。1 つの変更につき最大 2 回までです（`--max-rounds`）。失敗した実行も数え、同じ回の失敗が 2 回になったら止まります
 - API キーでログインすると、API の従量課金になります
 
 ## 中身
