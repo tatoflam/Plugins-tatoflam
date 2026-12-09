@@ -55,7 +55,7 @@ log_err() { printf '%s  %s\n' "$(date -u +%FT%TZ)" "$*" >> "${ERR_LOG}"; }
 # immediately and silently.
 acquire_lock() {
   if mkdir "${LOCK_DIR}" 2>/dev/null; then
-    printf '%s' "$$" > "${LOCK_DIR}/pid"
+    printf '%s' "${SELF_PID}" > "${LOCK_DIR}/pid"
     return 0
   fi
 
@@ -75,7 +75,7 @@ acquire_lock() {
 
   rm -rf "${LOCK_DIR}"
   if mkdir "${LOCK_DIR}" 2>/dev/null; then
-    printf '%s' "$$" > "${LOCK_DIR}/pid"
+    printf '%s' "${SELF_PID}" > "${LOCK_DIR}/pid"
     return 0
   fi
   return 1
@@ -106,6 +106,12 @@ remote_is_private() {
   # contractually guaranteed).
   sleep 2
 
+  # PID of THIS background subshell. $$ is the hook's PID, which exits right
+  # after forking us, so a lock stamped with $$ always looked orphaned and
+  # every SessionEnd burst ran N workers at once (2026-12-09: 8 in parallel).
+  # $BASHPID needs bash 4+; macOS /bin/bash is 3.2, hence the sh fallback.
+  SELF_PID="${BASHPID:-$(exec sh -c 'echo $PPID')}"
+
   export WIKI_INGEST_WORKER=1
   exec </dev/null >>"${WORKER_LOG}" 2>&1
 
@@ -113,7 +119,7 @@ remote_is_private() {
   trap 'rm -rf "${LOCK_DIR}"' EXIT
 
   echo ""
-  echo "=== $(date -u +%FT%TZ) auto-ingest start (pid $$) ==="
+  echo "=== $(date -u +%FT%TZ) auto-ingest start (pid ${SELF_PID}) ==="
 
   export PATH="${HOME}/.local/bin:/opt/homebrew/bin:${PATH}"
   if ! command -v claude >/dev/null 2>&1; then
