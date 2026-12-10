@@ -11,6 +11,7 @@ import sys
 import tempfile
 import textwrap
 import unittest
+import unittest.mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -240,6 +241,19 @@ class Prepare(Base):
         self.assertEqual(sh("git", "remote", cwd=wt).strip(), "")
         self.assertNotIn(str(self.repo), (wt / ".git" / "config").read_text())
         self.assertEqual(sh("git", "worktree", "list", "--porcelain", cwd=self.repo).count("worktree "), 1)
+
+    def test_other_snapshots_are_denied(self):
+        code, first = self.prepare()
+        sh("git", "commit", "-qam", "more", cwd=self.repo)
+        (self.repo / "app.py").write_text("def f():\n    return 3\n")
+        code, second = self.prepare()
+        self.assertEqual(code, 0, second)
+        wt = Path(second["worktree"]).resolve()
+        with unittest.mock.patch.object(cr, "WT_ROOT", self.tmp / "t" / "openspec-review"):
+            denied = cr.deny_read_paths(self.repo.resolve(), wt)
+        self.assertIn(str(Path(first["worktree"]).parent.resolve()), denied)
+        self.assertNotIn(str(wt.parent), denied)
+        self.assertIn(str(self.repo.resolve()), denied)
 
     def test_third_round_refused(self):
         rd = self.repo / "openspec" / "changes" / "add-thing" / "codex-review"

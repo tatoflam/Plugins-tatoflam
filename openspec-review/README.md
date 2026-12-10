@@ -47,7 +47,10 @@ codex exec --sandbox workspace-write --ephemeral --output-schema schemas/finding
 - **サンドボックスの読み取りは既定でディスク全体に開いています**（`codex sandbox` で確かめた結果。`~/.ssh` も読めます）。書き込みは作業フォルダと一時フォルダだけで、ネットワークは既定で切れています
 - そのため、一時の permission profile で、次のフォルダを**読めなくします**（あるものだけ）:
   - 元の repo、`~/repo`
-  - `~/.ssh`・`~/.aws`・`~/.gnupg`・`~/.config`・`~/.netrc`・`~/.codex`・`~/.claude`・`~/.docker`・`~/.kube`
+  - 認証情報: `~/.ssh`・`~/.aws`・`~/.gnupg`・`~/.config`・`~/.netrc`・`~/.git-credentials`・`~/.npmrc`・`~/.pypirc`・`~/.codex`・`~/.claude`・`~/.docker`・`~/.kube`
+  - `~/Library`（キーチェーン・ブラウザのデータなど）、シェルの履歴
+  - 一時フォルダに残っている、ほかのスナップショット
+  - `~/.gitconfig` は外しています（git が読めないと止まるため）
   - 足したいものは `~/.config/openspec-review/deny-read.txt` に 1 行 1 つ書きます
 - 禁じていない場所は読めるので、プロンプトでもスナップショットの外を読むことを禁じています
 - ネットワークが切れているので、テストに要る依存は、Claude が先にスナップショットの中に入れます

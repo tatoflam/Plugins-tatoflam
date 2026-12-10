@@ -77,7 +77,7 @@
 ### D9. サンドボックスからの読み取りを絞る
 - 0.175.0 で試した結果（`codex sandbox`）: `:workspace`（workspace-write）でも `:read-only` でも、**読み取りはディスク全体に開いている**（`~/.ssh` も読める）。書き込みは作業フォルダと一時フォルダに限られ、ネットワークは既定で切れている
 - `-c` で一時の permission profile を作れば読み取りを禁じられる。`default_permissions="openspec_review"`、`permissions.openspec_review.extends=":workspace"`、`permissions.openspec_review.filesystem={"<path>"="deny", ...}` の形。`~/.codex/config.toml` は書き換えない
-- 禁じる既定: 元の repo、`~/repo`、`~/.ssh`、`~/.aws`、`~/.gnupg`、`~/.config`、`~/.netrc`、`~/.codex`、`~/.claude`、`~/.docker`、`~/.kube`（あるものだけ）。`~/.config/openspec-review/deny-read.txt` で足せる
+- 禁じる既定（あるものだけ）: 元の repo、`~/repo`、認証情報（`~/.ssh`・`~/.aws`・`~/.gnupg`・`~/.config`・`~/.netrc`・`~/.git-credentials`・`~/.npmrc`・`~/.pypirc`・`~/.codex`・`~/.claude`・`~/.docker`・`~/.kube`）、`~/Library`、シェルの履歴、一時フォルダに残るほかのスナップショット。`~/.gitconfig` は git が読めないと止まるので外す。禁止の一覧方式なので、一覧に無い場所は読める（許可の一覧方式は、テストに要るツールの置き場所が repo ごとに違うので採らない）。`~/.config/openspec-review/deny-read.txt` で足せる
 - 本物の `codex sandbox` で、元の repo が読めず、スナップショットの中では `git diff` と書き込みができることをテストで確かめる（codex がある環境だけ）
 - `codex exec` の中で、`--sandbox workspace-write` とこのプロファイルを一緒に指定してよいかは、ログイン後の初回の実行で確かめる
 

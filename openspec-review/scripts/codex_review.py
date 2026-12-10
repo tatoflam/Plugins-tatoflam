@@ -255,8 +255,11 @@ def remove_worktree(wt: Path) -> None:
 # ---------------------------------------------------------------- read restriction
 
 DEFAULT_DENY_READ = [
-    "~/repo", "~/.ssh", "~/.aws", "~/.gnupg", "~/.config", "~/.netrc",
-    "~/.codex", "~/.claude", "~/.docker", "~/.kube",
+    # other repositories and credentials (not ~/.gitconfig: git aborts if it cannot read it)
+    "~/repo", "~/.ssh", "~/.aws", "~/.gnupg", "~/.config", "~/.netrc", "~/.git-credentials",
+    "~/.npmrc", "~/.pypirc", "~/.codex", "~/.claude", "~/.docker", "~/.kube",
+    # macOS keychains, browser data, app state; shell history
+    "~/Library", "~/.zsh_history", "~/.bash_history", "~/.zsh_sessions", "~/.python_history",
 ]
 DENY_READ_FILE = Path(
     os.environ.get("OPENSPEC_REVIEW_DENY_READ", Path.home() / ".config" / "openspec-review" / "deny-read.txt")
@@ -266,7 +269,9 @@ PROFILE = "openspec_review"
 
 def deny_read_paths(root: Path, wt: Path) -> list[str]:
     """Paths Codex's commands must not read: the original repo, other repos, credentials."""
-    entries = [str(root), *DEFAULT_DENY_READ]
+    # other snapshots left in our temp root (another repo or round) are off limits too
+    siblings = [str(d) for d in WT_ROOT.iterdir() if d.resolve() != wt.parent.resolve()] if WT_ROOT.is_dir() else []
+    entries = [str(root), *DEFAULT_DENY_READ, *siblings]
     if DENY_READ_FILE.is_file():
         entries += [s.strip() for s in DENY_READ_FILE.read_text().splitlines() if s.strip() and not s.startswith("#")]
     paths: list[str] = []
