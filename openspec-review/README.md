@@ -71,6 +71,17 @@ Codex に見せると、その repo のコードと成果物が OpenAI に送ら
 
 `.gitignore` で無視されたファイル（`.env` など）はスナップショットに写しません。元の repo 自体も、サンドボックスからは読めなくします（上の節）。
 
+## 試しの結果（tatoflam/notify-cli、2026-12-10）
+
+`notify check`（設定の事前検査）を propose → apply し、Codex に 2 回検証させた。
+
+- 2 回とも verdict fail、指摘は 7 件ずつ（critical と major だけ）。14 件すべて Claude が再現でき、直した（誤検知 0）。
+- 1 回目は、テストが 26 件すべて通る状態で、シークレットの表示・例外で落ちる設定・実行時との食い違いを見つけた。2 回目は、1 回目の直しの不十分さ（名前らしい形のシークレットが漏れる）を見つけた。
+- `--sandbox workspace-write` と読み取り禁止のプロファイル（`-c default_permissions=...`）は一緒に使えた（codex 0.175.0）。
+- 既定のモデルは `gpt-6.2-sol`、reasoning effort は `none` だった。強めるなら `--codex-arg=-c --codex-arg='model_reasoning_effort="high"'` を渡す（未検証）。
+- ログに「approval: on-request だが exec は承認の求めをすぐ断る」という警告が出る。サンドボックスの外に出る操作が断られるだけなので、そのままでよい。
+- ログインは Codex を動かす機械の上で済ませる（`codex login` のブラウザの戻り先は `localhost`）。別の端末のブラウザを使うなら `codex login --device-auth`。
+
 ## 費用
 
 - ChatGPT のプラン（Plus / Pro など）でログインしていれば、プランの枠を使います。枠には 5 時間ごとと週ごとの上限があります

@@ -25,7 +25,7 @@
 
 - [x] 5.1 偽の `codex` を使い、このリポジトリの変更に対して prepare → run → cleanup を通す（`round-1.json` ができ、worktree が残らないこと）
 - [x] 5.2 tato が Codex を入れた後、`codex exec --help` でフラグ（`--sandbox`・`--ephemeral`・`--output-schema`・`-o`・stdin の `-`・モデルと reasoning effort）と、workspace-write の読み取り範囲・ネットワークを確かめ、違いがあれば直す（0.175.0: フラグはすべてある。読み取りが全開だったので D9 の読み取り禁止を足した。`--sandbox` とプロファイルの併用は 5.3 の初回で確かめる）
-- [ ] 5.3 試しの repo（tatoflam/notify-cli）で、小さな変更を propose → apply → Codex の検証 → 指摘の反映まで通す（実行前に費用の見込みを示して tato の OK を取る）
+- [x] 5.3 試しの repo（tatoflam/notify-cli）で、小さな変更を propose → apply → Codex の検証 → 指摘の反映まで通す（実行前に費用の見込みを示して tato の OK を取る）（`notify check`、tatoflam/notify-cli@b4a9b3c。2 回とも verdict fail・指摘 7 件ずつ、14 件すべて再現して直した。`--sandbox workspace-write` と読み取り禁止のプロファイルの併用は 0.175.0 で動いた。失敗した実行は 0 回）
 
 ## Workflow follow-up
 
