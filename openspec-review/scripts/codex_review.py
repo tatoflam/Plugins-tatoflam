@@ -206,12 +206,19 @@ def wt_root() -> Path:
 
 
 def snapshot(root: Path, change: str, n: int, base: str) -> Path:
-    git("worktree", "prune", cwd=root)
+    """Copy HEAD + uncommitted + untracked (not ignored) files into a standalone clone.
+
+    A standalone clone (not a worktree) so that the original repository can be made
+    unreadable to Codex: a worktree would need to read the original `.git`.
+    """
     wt_root()
     parent = Path(tempfile.mkdtemp(prefix=f"{root.name}-{change}-r{n}-", dir=WT_ROOT))
     wt = parent / "wt"
-    git("worktree", "add", "--detach", "--quiet", str(wt), "HEAD", cwd=root)
     try:
+        head = git("rev-parse", "HEAD", cwd=root).strip()
+        git("clone", "--quiet", "--no-hardlinks", "--no-checkout", str(root), str(wt), cwd=parent)
+        git("checkout", "--quiet", "--detach", head, cwd=wt)
+        git("remote", "remove", "origin", cwd=wt)
         diff = git_bytes("diff", "HEAD", "--binary", cwd=root)
         if diff:
             git("apply", "--whitespace=nowarn", "-", cwd=wt, input_bytes=diff)
@@ -242,12 +249,45 @@ def remove_worktree(wt: Path) -> None:
     wt = wt.resolve()
     if WT_ROOT.resolve() not in wt.parents:
         raise Refused(f"{wt} はこのスクリプトが作った worktree ではありません")
-    common = git("rev-parse", "--git-common-dir", cwd=wt, check=False).strip() if wt.is_dir() else ""
-    if common:
-        common_path = (wt / common).resolve()
-        git("--git-dir", str(common_path), "worktree", "remove", "--force", str(wt), cwd=WT_ROOT, check=False)
-        git("--git-dir", str(common_path), "worktree", "prune", cwd=WT_ROOT, check=False)
     shutil.rmtree(wt.parent, ignore_errors=True)
+
+
+# ---------------------------------------------------------------- read restriction
+
+DEFAULT_DENY_READ = [
+    "~/repo", "~/.ssh", "~/.aws", "~/.gnupg", "~/.config", "~/.netrc",
+    "~/.codex", "~/.claude", "~/.docker", "~/.kube",
+]
+DENY_READ_FILE = Path(
+    os.environ.get("OPENSPEC_REVIEW_DENY_READ", Path.home() / ".config" / "openspec-review" / "deny-read.txt")
+)
+PROFILE = "openspec_review"
+
+
+def deny_read_paths(root: Path, wt: Path) -> list[str]:
+    """Paths Codex's commands must not read: the original repo, other repos, credentials."""
+    entries = [str(root), *DEFAULT_DENY_READ]
+    if DENY_READ_FILE.is_file():
+        entries += [s.strip() for s in DENY_READ_FILE.read_text().splitlines() if s.strip() and not s.startswith("#")]
+    paths: list[str] = []
+    for e in entries:
+        p = Path(os.path.expanduser(e)).resolve()
+        if not p.exists() or str(p) in paths:
+            continue
+        if p == wt or p in wt.parents:
+            raise Refused(f"スナップショット {wt} が読み取り禁止の {p} の中にあります（TMPDIR を確かめてください）")
+        paths.append(str(p))
+    return paths
+
+
+def permission_args(root: Path, wt: Path) -> list[str]:
+    """`codex exec` config overrides: workspace-write, minus reads of the denied paths."""
+    table = ", ".join(f"{json.dumps(p)} = \"deny\"" for p in deny_read_paths(root, wt))
+    return [
+        "-c", f'default_permissions="{PROFILE}"',
+        "-c", f'permissions.{PROFILE}.extends=":workspace"',
+        "-c", f"permissions.{PROFILE}.filesystem={{{table}}}",
+    ]
 
 
 # ---------------------------------------------------------------- answer check
@@ -320,7 +360,7 @@ def build_prompt(change: str, base: str, n: int, max_rounds: int) -> str:
     )
 
 
-def run_codex(wt: Path, prompt: str, timeout: int, extra: list[str]) -> tuple[str, Path]:
+def run_codex(wt: Path, prompt: str, timeout: int, extra: list[str], perms: list[str]) -> tuple[str, Path]:
     out = wt.parent / "last-message.json"
     log = wt.parent / "codex.log"
     cmd = [
@@ -329,6 +369,7 @@ def run_codex(wt: Path, prompt: str, timeout: int, extra: list[str]) -> tuple[st
         "--ephemeral",
         "--output-schema", str(SCHEMA),
         "-o", str(out),
+        *perms,
         *extra,
         "-",
     ]
@@ -374,7 +415,8 @@ def cmd_run(a: argparse.Namespace) -> dict:
     check_allowed(root)
     n = next_round(cdir, a.max_rounds)
     try:
-        text, log = run_codex(wt, build_prompt(a.change, a.base, n, a.max_rounds), a.timeout, a.codex_arg or [])
+        prompt = build_prompt(a.change, a.base, n, a.max_rounds)
+        text, log = run_codex(wt, prompt, a.timeout, a.codex_arg or [], permission_args(root, wt))
         data = parse_answer(text)
     except CodexFailed as e:
         record_failure(cdir, n, str(e))

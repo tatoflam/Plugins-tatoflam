@@ -33,20 +33,20 @@
 ### D2. 機械的な手順は `scripts/codex_review.py` に、サブコマンドで分ける
 - `prepare <repo> <change>`: codex の有無 → `openspec validate --strict` → 許可リスト → 回数の上限 → worktree の作成。JSON で `worktree`・`round`・`base` を返す
 - `run <repo> <change> --worktree <wt>`: プロンプトを組み立て、worktree の中で `codex exec` を走らせ、答えを検査して `openspec/changes/<change>/codex-review/round-<n>.json` に保存する
-- `cleanup --worktree <wt>`: `git worktree remove --force` と `git worktree prune`
+- `cleanup --worktree <wt>`: スナップショットのフォルダを消す（引数名は worktree のまま）
 - 分ける理由: `prepare` と `run` の間で、Claude が worktree の中に依存パッケージを入れる（`uv sync`・`npm ci` など）。repo ごとに違うので、スクリプトでは決め打ちしない
 - Python の標準ライブラリだけを使う。bash より `subprocess` の timeout と JSON の扱いが確か
 - 別案: 1 本の bash スクリプト → macOS には `timeout` が無く、JSON の検査も弱いので採らない
 
 ### D3. スナップショットの作り方
-- `git worktree add --detach <tmp> HEAD` で作る
+- `git clone --no-hardlinks --no-checkout <repo>` の後に HEAD を detached で checkout し、`origin` を外す。git worktree にしないのは、worktree は元の repo の `.git` を読む必要があり、元の repo をサンドボックスから読めなくできないため（D9）
 - 元の作業ツリーの `git diff HEAD --binary` を worktree に `git apply` する
 - `git ls-files --others --exclude-standard` の未追跡ファイルを写す（無視されたファイルは写らない）
 - worktree の中で一時のコミットを作る（`--no-verify`、名前は `openspec-review`）。これで Codex は `git diff <base>..HEAD` だけで変更の全体を見られる。detached なのでブランチは増えない
 - `base` の既定は「変更のフォルダ `openspec/changes/<change>/` を最初に足した commit の親」（root の commit なら空の木）。変更のフォルダがまだ commit されていなければ、`origin/HEAD`（無ければ `main` / `master`）と HEAD の merge-base。`--base` で変えられる。merge-base だけにすると、main に commit・push した後は base = HEAD になり差分が空になるため
 - 差分が空なら prepare で止める（Codex に空の変更を見せて pass させない）
 - worktree の親フォルダ `$TMPDIR/openspec-review` は 0700 で作り、シンボリックリンクでないこと・自分の持ち物であることを確かめる（共有の `/tmp` での競合を防ぐ）
-- worktree は `$TMPDIR/openspec-review/<repo>-<change>-<n>` に置く。repo の外に置くので、元の repo の `git status` に出ない
+- スナップショットは `$TMPDIR/openspec-review/<repo>-<change>-r<n>-*/wt` に置く。repo の外に置くので、元の repo の `git status` に出ない
 
 ### D4. 許可リスト
 - 設定ファイル `~/.config/openspec-review/allowed-remotes.txt` に、1 行 1 つの正規表現を書く（`#` の行は注釈）
@@ -74,6 +74,13 @@
   - 直さない（指摘だけ）
 - 2 回目は、1 回目の指摘と Claude の処置（`codex-review.md`）を渡す。「直した」は本当に直ったかを、「退けた」は理由が正しいかを確かめさせる
 
+### D9. サンドボックスからの読み取りを絞る
+- 0.175.0 で試した結果（`codex sandbox`）: `:workspace`（workspace-write）でも `:read-only` でも、**読み取りはディスク全体に開いている**（`~/.ssh` も読める）。書き込みは作業フォルダと一時フォルダに限られ、ネットワークは既定で切れている
+- `-c` で一時の permission profile を作れば読み取りを禁じられる。`default_permissions="openspec_review"`、`permissions.openspec_review.extends=":workspace"`、`permissions.openspec_review.filesystem={"<path>"="deny", ...}` の形。`~/.codex/config.toml` は書き換えない
+- 禁じる既定: 元の repo、`~/repo`、`~/.ssh`、`~/.aws`、`~/.gnupg`、`~/.config`、`~/.netrc`、`~/.codex`、`~/.claude`、`~/.docker`、`~/.kube`（あるものだけ）。`~/.config/openspec-review/deny-read.txt` で足せる
+- 本物の `codex sandbox` で、元の repo が読めず、スナップショットの中では `git diff` と書き込みができることをテストで確かめる（codex がある環境だけ）
+- `codex exec` の中で、`--sandbox workspace-write` とこのプロファイルを一緒に指定してよいかは、ログイン後の初回の実行で確かめる
+
 ### D8. 記録と回数
 - 機械の記録: `openspec/changes/<change>/codex-review/round-<n>.json`
 - 人の記録: `openspec/changes/<change>/codex-review.md`（Claude が書く。回ごとに指摘の一覧と処置）
@@ -87,6 +94,6 @@
 - [Codex がもっともらしい誤った指摘を出す] → 根拠のコマンドと出力を必須にし、Claude が再現できたものだけを直す
 - [ChatGPT のプランの利用枠を使い切る] → 1 回 15 分の timeout と、回数の上限 2 で縛る
 - [`codex exec` のフラグが版によって変わる] → 使うフラグは公式文書で確かめたものに絞る。インストール後に `--help` で確かめ、違えばスクリプトを直す
-- [worktree が残る（Claude が途中で止まった場合）] → `prepare` のたびに、同じ repo の古い openspec-review の worktree を `git worktree prune` で片付ける。`cleanup` を SKILL.md の必須の手順にする
+- [スナップショットが残る（Claude が途中で止まった場合）] → 元の repo には登録されないので害は小さい。`cleanup` を SKILL.md の必須の手順にする
 - [許可リストの判定が URL の書き方の違いで漏れる] → テストで ssh / https の両方を確かめる
-- [workspace-write のサンドボックスが worktree の外（元の repo の `.env` など）を読めるかは未確認。worktree の `.git` には元の repo の絶対パスが書いてある] → プロンプトで worktree の外を読むことを禁じる。5.2 でサンドボックスの読み取り範囲を確かめ、読めるなら tato に伝える
+- [サンドボックスの読み取りは既定でディスク全体] → D9 の permission profile で、元の repo・他の repo・認証情報を読めなくする。禁止の一覧に無い場所は読めるので、プロンプトでもスナップショットの外を読むことを禁じる

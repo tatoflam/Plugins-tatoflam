@@ -33,26 +33,30 @@ Codex を呼ぶ前に、対象の repo の `origin` の URL を許可リスト�
 - **THEN** 検証は始まらない
 
 ### Requirement: Codex runs in a disposable snapshot of the working tree
-Codex は、作業ツリーのいまの状態を写した使い捨ての git worktree の中だけで動かなければならない（MUST）。写しには HEAD・未コミットの変更・無視されていない未追跡のファイルを含め、`.gitignore` で無視されたファイル（`.env` など）は含めない。サンドボックスは workspace-write とし、danger-full-access は使わない。元の作業ツリーとブランチは変えず、検証が終わったら（失敗しても）worktree を消す。
+Codex は、作業ツリーのいまの状態を写した使い捨てのスナップショット（元の repo に依存しない clone）の中だけで動かなければならない（MUST）。Codex が走らせるコマンドからは、元の repo、`~/repo` の下の他の repo、認証情報のフォルダ（`~/.ssh`・`~/.config`・`~/.codex` など）を読めないようにしなければならない（MUST）。写しには HEAD・未コミットの変更・無視されていない未追跡のファイルを含め、`.gitignore` で無視されたファイル（`.env` など）は含めない。サンドボックスは workspace-write とし、danger-full-access は使わない。元の作業ツリーとブランチは変えず、検証が終わったら（失敗しても）worktree を消す。
 
 #### Scenario: Uncommitted work is reviewed
 - **WHEN** apply の変更がまだコミットされていない
-- **THEN** Codex が見る worktree にはその変更が入っている
+- **THEN** Codex が見るスナップショットにはその変更が入っている
 
 #### Scenario: Ignored secrets are not copied
 - **WHEN** 元の作業ツリーに `.gitignore` で無視された `.env` がある
-- **THEN** worktree に `.env` は無い
+- **THEN** スナップショットに `.env` は無い
+
+#### Scenario: Original repository is unreadable from the sandbox
+- **WHEN** Codex のコマンドが元の repo のファイル（たとえば `.env`）を読もうとする
+- **THEN** サンドボックスが拒み、スナップショットの中のファイルと `git diff` は使える
 
 #### Scenario: Committed and pushed change is still reviewed
 - **WHEN** propose と apply がどちらも main に commit・push 済みで、未コミットの変更が無い
 - **THEN** Codex が見る差分は、変更のフォルダを最初に足した commit の前からの差分であり、空ではない
 
 #### Scenario: Empty diff is refused
-- **WHEN** base から worktree の HEAD までの差分が空
+- **WHEN** base からスナップショットの HEAD までの差分が空
 - **THEN** Codex は呼ばれず、base を指定し直すよう示される
 
 #### Scenario: Original tree is untouched
-- **WHEN** Codex が worktree の中でファイルを書き換える
+- **WHEN** Codex がスナップショットの中でファイルを書き換える
 - **THEN** 元の作業ツリーのファイル・インデックス・ブランチは変わらない
 
 ### Requirement: Findings follow a fixed schema with evidence

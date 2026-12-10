@@ -10,7 +10,7 @@ OpenSpec の開発で、propose・apply をした Claude が自分の成果物�
 - スキル `openspec-codex-review` を足す。apply の後・archive の前に、任意で呼ぶ（必須の関門にはしない）
   - 前提として `openspec validate <change> --strict` を通す。通らなければ Codex を呼ばない
   - 送ってよい repo の許可リストで確かめる（既定は tatoflam 個人の repo だけ）
-  - 作業ツリーのいまの状態（未コミットと、無視されていない未追跡のファイルを含む）を使い捨ての git worktree に写し、その中で `codex exec` を workspace-write のサンドボックスで走らせる
+  - 作業ツリーのいまの状態（未コミットと、無視されていない未追跡のファイルを含む）を使い捨ての独立した clone（スナップショット）に写し、その中で `codex exec` を workspace-write のサンドボックスで走らせる。サンドボックスからは、元の repo・他の repo・認証情報のフォルダを読めなくする
   - Codex の答えを JSON Schema で縛る（指摘ごとに重大度・分類・場所・主張・実行したコマンドと出力・再現手順・確度）
   - Claude は指摘を 1 件ずつ再現してから直すか、理由を付けて退ける。直したら再検証する。上限は 2 回
   - 経過と結果を変更のフォルダの `codex-review.md` に残す

@@ -233,6 +233,14 @@ class Prepare(Base):
         self.assertEqual(code, 2)
         self.assertIn("シンボリックリンク", out["message"])
 
+    def test_snapshot_is_standalone(self):
+        code, out = self.prepare()
+        wt = Path(out["worktree"])
+        self.assertTrue((wt / ".git").is_dir())  # not a worktree pointing back at the original
+        self.assertEqual(sh("git", "remote", cwd=wt).strip(), "")
+        self.assertNotIn(str(self.repo), (wt / ".git" / "config").read_text())
+        self.assertEqual(sh("git", "worktree", "list", "--porcelain", cwd=self.repo).count("worktree "), 1)
+
     def test_third_round_refused(self):
         rd = self.repo / "openspec" / "changes" / "add-thing" / "codex-review"
         rd.mkdir()
@@ -273,6 +281,11 @@ class Run(Base):
         self.assertIn("openspec/changes/add-thing", call["prompt"])
         self.assertIn(prep["base"], call["prompt"])
         self.assertNotIn("Previous rounds", call["prompt"])
+        args = call["args"]
+        self.assertIn('default_permissions="openspec_review"', args)
+        self.assertIn('permissions.openspec_review.extends=":workspace"', args)
+        fs = next(a for a in args if a.startswith("permissions.openspec_review.filesystem="))
+        self.assertIn(json.dumps(str(self.repo.resolve())) + ' = "deny"', fs)
         # codex's scribble stays in the worktree; only the record is added to the repo
         self.assertFalse((self.repo / "scribble.txt").exists())
         self.assertEqual(
@@ -316,6 +329,35 @@ class Run(Base):
         self.assertEqual(code, 2)
 
 
+REAL_CODEX = shutil.which("codex")
+
+
+@unittest.skipUnless(REAL_CODEX, "real codex CLI not installed")
+class RealSandbox(Base):
+    """The read restriction, checked with the real `codex sandbox` (no model, no network)."""
+
+    def test_original_repo_unreadable_snapshot_usable(self):
+        code, out = self.prepare()
+        self.assertEqual(code, 0, out)
+        wt = Path(out["worktree"])
+        perms = cr.permission_args(self.repo.resolve(), wt.resolve())
+        probe = (
+            "import pathlib, subprocess, sys\n"
+            "try:\n    pathlib.Path(sys.argv[1]).read_text(); print('ORIGINAL READABLE')\n"
+            "except PermissionError:\n    print('original denied')\n"
+            "print(subprocess.run(['git', 'diff', '--stat', sys.argv[2], 'HEAD'], capture_output=True, text=True).stdout)\n"
+            "pathlib.Path('probe.txt').write_text('ok'); print('snapshot writable')\n"
+        )
+        r = subprocess.run(  # noqa: S603
+            [REAL_CODEX, "sandbox", "-P", cr.PROFILE, *perms, "-C", str(wt), "--",
+             sys.executable, "-c", probe, str(self.repo / "app.py"), out["base"]],
+            capture_output=True, text=True, check=False, timeout=60,
+        )
+        self.assertIn("original denied", r.stdout, r.stdout + r.stderr)
+        self.assertIn("app.py", r.stdout)
+        self.assertIn("snapshot writable", r.stdout)
+
+
 class Cleanup(Base):
     def test_cleanup_removes_worktree(self):
         code, out = self.prepare()
@@ -323,8 +365,7 @@ class Cleanup(Base):
         self.assertEqual(self.cli("cleanup", "--worktree", wt)[0], 0)
         self.worktrees.remove(wt)
         self.assertFalse(Path(wt).exists())
-        listed = sh("git", "worktree", "list", cwd=self.repo)
-        self.assertNotIn(os.path.basename(os.path.dirname(wt)), listed)
+        self.assertFalse(Path(wt).parent.exists())
 
     def test_cleanup_refuses_other_paths(self):
         code, _ = self.cli("cleanup", "--worktree", str(self.repo))

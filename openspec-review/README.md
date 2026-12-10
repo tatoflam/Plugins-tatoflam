@@ -3,7 +3,7 @@
 OpenSpec の変更を、実装した Claude とは別のモデル（OpenAI の Codex）に**敵対的に**検証させるプラグインです。
 
 - propose・apply は Claude、review・validate は Codex が担当します
-- Codex は成果物をジュニアのエンジニアのものとみなして疑い、使い捨ての git worktree の中で実際に動かして反証を探します
+- Codex は成果物をジュニアのエンジニアのものとみなして疑い、使い捨てのスナップショット（独立した clone）の中で実際に動かして反証を探します。サンドボックスからは元の repo や認証情報を読めなくします
 - Codex の答えは JSON Schema で縛ります（重大度・分類・場所・主張・根拠・再現手順・確度）
 - Claude は Codex の指摘を 1 件ずつ再現してから、直すか、理由を付けて退けます。そのあと再検証させます（最大 2 回）
 - 経過は `openspec/changes/<change>/codex-review.md` と `codex-review/round-<n>.json` に残ります。archive すると変更と一緒に移ります
@@ -35,20 +35,23 @@ apply が終わったら、次を呼びます:
 
 ## Codex の呼び方
 
-worktree の中で次を実行し、プロンプトは stdin から渡します:
+スナップショットの中で次を実行し、プロンプトは stdin から渡します:
 
 ```
-codex exec --sandbox workspace-write --ephemeral --output-schema schemas/findings.schema.json -o <tmp>/last-message.json -
+codex exec --sandbox workspace-write --ephemeral --output-schema schemas/findings.schema.json -o <tmp>/last-message.json \
+  -c default_permissions="openspec_review" -c permissions.openspec_review.extends=":workspace" \
+  -c 'permissions.openspec_review.filesystem={"<元の repo>"="deny", "~/repo"="deny", "~/.ssh"="deny", ...}' -
 ```
 
-- 公式文書（非対話モードのページ）で読んだもの: `exec`、stdin のプロンプト（`-`）、`--sandbox workspace-write`、`--ephemeral`、`--output-schema`、`-o`。ただしページの後半は要約でしか読めていないので、インストール後に `codex exec --help` と突き合わせます
-- **まだ確かめていないこと**:
-  - workspace-write のサンドボックスが worktree の外を読めるか（読めるなら、元の repo の `.env` も Codex から見えうる）
-  - workspace-write でネットワークが既定で使えるか
-  - モデルと reasoning effort の指定方法
-  - 既定のモデル
-
-  `codex exec --help` で確かめるまでは既定に入れません。必要なら `--codex-arg` で足します。
+- Codex CLI 0.175.0 の `codex exec --help` で、上のフラグがすべてあることを確かめました
+- **サンドボックスの読み取りは既定でディスク全体に開いています**（`codex sandbox` で確かめた結果。`~/.ssh` も読めます）。書き込みは作業フォルダと一時フォルダだけで、ネットワークは既定で切れています
+- そのため、一時の permission profile で、次のフォルダを**読めなくします**（あるものだけ）:
+  - 元の repo、`~/repo`
+  - `~/.ssh`・`~/.aws`・`~/.gnupg`・`~/.config`・`~/.netrc`・`~/.codex`・`~/.claude`・`~/.docker`・`~/.kube`
+  - 足したいものは `~/.config/openspec-review/deny-read.txt` に 1 行 1 つ書きます
+- 禁じていない場所は読めるので、プロンプトでもスナップショットの外を読むことを禁じています
+- ネットワークが切れているので、テストに要る依存は、Claude が先にスナップショットの中に入れます
+- まだ確かめていないこと: `codex exec` の中で `--sandbox workspace-write` とこのプロファイルを一緒に指定して動くか（最初の本番の実行で確かめます）
 
 ## 送信先の許可リスト
 
@@ -63,7 +66,7 @@ Codex に見せると、その repo のコードと成果物が OpenAI に送ら
 # 会社の repo は、送ってよいと決めたものだけを個別に足す
 ```
 
-`.gitignore` で無視されたファイル（`.env` など）は worktree に**写しません**。ただし、サンドボックスが worktree の外を読めるかどうかは未確認です（上の「まだ確かめていないこと」）。プロンプトでは worktree の外を読むことを禁じています。
+`.gitignore` で無視されたファイル（`.env` など）はスナップショットに写しません。元の repo 自体も、サンドボックスからは読めなくします（上の節）。
 
 ## 費用
 

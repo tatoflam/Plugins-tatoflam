@@ -29,13 +29,13 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/codex_review.py" prepare "$(git rev-parse
 4. 回数の上限（2 回）を超えていないか
 
 成功すると `{"worktree", "round", "base", "change_dir"}` が返る。
-worktree は作業ツリーのいまの写し（未コミット・未追跡を含み、`.env` など無視されたファイルは含まない）で、元の作業ツリーは変わらない。
+`worktree` は作業ツリーのいまの写し（独立した clone）です。未コミット・未追跡のファイルを含み、`.env` など無視されたファイルは含みません。元の作業ツリーは変わりません。Codex のサンドボックスからは、元の repo・`~/repo`・認証情報のフォルダを読めなくします。
 
 **費用**: 初回の実行の前に、tato の ChatGPT のプランの枠を使うこと、1 回の上限が 15 分であることを一言伝える。
 
-## 3. worktree の中で依存を入れる
+## 3. スナップショットの中で依存を入れる
 
-Codex にテストを走らせるため、repo の流儀で依存を入れる（例: `uv sync` / `pip install -e .[dev]` / `npm ci`）。**worktree の中で**走らせる。
+Codex にテストを走らせるため、repo の流儀で依存を入れる（例: `uv sync` / `pip install -e .[dev]` / `npm ci`）。**スナップショット（`worktree`）の中で**走らせます。Codex のサンドボックスはネットワークが切れているので、依存は Codex に入れさせず、ここで入れます。
 元の repo の `.venv` や `node_modules` を写したり、リンクしたりしない。秘密が要るテストは走らせない（Codex に秘密を渡さない）。
 
 ## 4. 実行（run）
