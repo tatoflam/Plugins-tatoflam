@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>OpenSpec × Codex 検証: 全体フローと会社での使い方</title>
+<style>
+  body { font-family: -apple-system, "Hiragino Sans", sans-serif; max-width: 960px; margin: 2rem auto; padding: 0 1rem; line-height: 1.7; color: #222; }
+  h1 { font-size: 1.5rem; } h2 { font-size: 1.2rem; border-bottom: 1px solid #ddd; padding-bottom: .2rem; margin-top: 2rem; }
+  table { border-collapse: collapse; width: 100%; font-size: .95rem; } th, td { border: 1px solid #ddd; padding: .4rem .6rem; text-align: left; vertical-align: top; }
+  th { background: #f5f5f5; } .note { background: #fff8e1; padding: .6rem .8rem; border-left: 4px solid #f0b400; }
+  .mermaid { margin: 1rem 0; }
+</style>
+<script type="module">
+  import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+  mermaid.initialize({ startOnLoad: true, theme: "neutral" });
+</script>
+</head>
+<body>
+
+<h1>OpenSpec × Codex 検証: 全体フローと会社での使い方</h1>
+<p>Claude が仕様を書いて実装し、別のモデル（OpenAI Codex）が「新人の仕事」として粗を探す。指摘は Claude が再現してから直し、判断が要るものだけ人に上げる。</p>
+
+<h2>1. 全体のフロー</h2>
+<p>実線は今あるもの。点線の「仕様の検証」は、これから足す案（4 章）。</p>
+<div class="mermaid">
+flowchart TD
+  A[人: やりたいことを伝える] --> B[Claude: propose<br/>proposal / spec / design / tasks]
+  B -.-> S{{"Codex: 仕様の検証（案）<br/>漏れ・曖昧さ・作りすぎ"}}
+  S -.-> H0[人: 範囲を決める]
+  H0 -.-> B
+  B --> C[Claude: apply<br/>実装とテスト]
+  C --> V[openspec validate --strict]
+  V --> P[使い捨ての写しを作る<br/>許可リスト・読み取り制限]
+  P --> X[Codex: 敵対的な検証<br/>実際に動かして証拠つきで指摘]
+  X --> R[Claude: 指摘を 1 件ずつ再現]
+  R -->|再現できた| F[Claude: 直す + 回帰テスト]
+  R -->|再現できない・範囲外| D[退けて理由を記録]
+  F --> N{critical / major が残る?<br/>上限 2 回}
+  D --> N
+  N -->|残る・上限| H[人: 判断]
+  N -->|直った| W[codex-review.md に記録]
+  H --> W
+  W --> Z[人の OK で archive]
+</div>
+
+<h2>2. 試しの結果（tatoflam/notify-cli、`notify check`）</h2>
+<table>
+  <tr><th>回</th><th>判定</th><th>指摘</th><th>中身</th></tr>
+  <tr><td>1</td><td>fail</td><td>7 件</td><td>テストは全部通る状態で、Webhook URL の表示・例外で落ちる設定・実行時との食い違い</td></tr>
+  <tr><td>2</td><td>fail</td><td>7 件</td><td>1 回目の直しの抜け道（名前らしい形の秘密が漏れる）、日本語の名前が伏せられる</td></tr>
+  <tr><td>3</td><td>fail</td><td>6 件</td><td>さらに別の抜け道 → 「伏せる」をやめて「出さない」に方針を変えた</td></tr>
+</table>
+<p>計 20 件すべて Claude が再現でき、誤検知は 0。一方で、65 文字以上の名前や 600 段の入れ子の YAML など、実用上の価値が低い指摘も critical / major として出てくる。<strong>何を直す価値があるかは、Codex ではなく人（と proposal の「なぜ」）が決める必要がある。</strong></p>
+
+<h2>3. 会社でどう使えそうか</h2>
+<div class="note"><strong>前提:</strong> 会社のコードを OpenAI に送ることになる。今は許可リストで tatoflam の個人 repo だけに絞っている。会社で使うには、まず社内のデータの扱い（送ってよいコードか、契約プランと学習への利用の有無）の承認が要る。</div>
+
+<div class="mermaid">
+flowchart LR
+  A[社内承認<br/>送信してよい範囲・プラン] --> B[1 repo で試す<br/>許可リストに追加]
+  B --> C[任意の検証として使う<br/>リスクの高い変更から]
+  C --> D[記録を見る<br/>有効な指摘の率・かかった時間]
+  D --> E{必須にする?}
+  E -->|効く| F[対象を決めて必須に<br/>例: 認証・課金・秘密情報]
+  E -->|効かない| G[任意のまま / やめる]
+</div>
+
+<table>
+  <tr><th>使いどころ</th><th>理由</th></tr>
+  <tr><td>認証・権限・課金・秘密情報に触る変更</td><td>今回いちばん効いたのが「秘密の値の漏れ」と「黙って失敗する」の発見だった</td></tr>
+  <tr><td>人のレビューの前の下ごしらえ</td><td>再現済みの指摘と直しが <code>codex-review.md</code> に残るので、人は判断だけに集中できる</td></tr>
+  <tr><td>AI が書いたコードの別モデルによる点検</td><td>同じモデルの自己点検より、見落としの癖が重なりにくい</td></tr>
+</table>
+
+<table>
+  <tr><th>気をつけること</th><th>対策</th></tr>
+  <tr><td>コードが社外（OpenAI）に出る</td><td>社内承認・許可リスト・写しだけを渡す。秘密は写しに入れない</td></tr>
+  <tr><td>サンドボックスの読み取り制限は「禁止の一覧」方式で、完全ではない</td><td>社用の機械では禁止の一覧を広げる（<code>deny-read.txt</code>）</td></tr>
+  <tr><td>重箱の隅の指摘で作りすぎになる</td><td>回数の上限、critical / major だけ人に上げる、直す範囲は人が決める</td></tr>
+  <tr><td>時間とプランの枠</td><td>1 回最大 15 分。任意の検証にとどめ、対象を絞る</td></tr>
+</table>
+
+<h2>4. 案: 仕様を書いた時点で Codex に仕様を検証させる</h2>
+<p>propose の直後、apply の前に、Codex に proposal / spec / design / tasks だけを読ませて検証させる。見るのは次の 2 方向。</p>
+<ul>
+  <li><strong>足りない:</strong> 漏れているシナリオ、曖昧な言葉、矛盾、テストできない要件</li>
+  <li><strong>作りすぎ:</strong> proposal の「なぜ」に結びつかない要件、範囲の広げすぎ</li>
+</ul>
+<table>
+  <tr><th>見立て</th><th>内容</th></tr>
+  <tr><td>効きそう</td><td>今回の 20 件の多くは、仕様が「何を表示してよいか」「実行時と同じ解釈か」を決めていなかったことが根にある。仕様の段階で突かれていれば、3 回の手戻りは 1 回で済んだはず。コードを動かさないので速く安い</td></tr>
+  <tr><td>注意</td><td>敵対的なレビュアーは要件を足す方向に偏る。「作りすぎ」を見させるには、指摘ごとに proposal の「なぜ」との対応を書かせ、範囲の判断は人が持つ</td></tr>
+  <tr><td>進め方</td><td>プラグインに「仕様の検証」の段を任意で足す（別のプロンプトと分類: 漏れ・曖昧・矛盾・テスト不能・作りすぎ。上限 1 回）。次の小さな変更で試す</td></tr>
+</table>
+
+</body>
+</html>

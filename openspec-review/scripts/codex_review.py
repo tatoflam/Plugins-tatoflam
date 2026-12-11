@@ -1,17 +1,22 @@
 #!/usr/bin/env python3
 """Mechanical steps of the openspec-codex-review skill.
 
-    codex_review.py prepare <repo> <change> [--base REF] [--max-rounds N]
+    codex_review.py prepare <repo> <change> [--phase code|spec] [--base REF] [--max-rounds N]
         Check codex, `openspec validate --strict`, the remote allow-list and the round
         limit, then snapshot the working tree into a disposable git worktree.
         Prints JSON: {"worktree", "round", "base", "change_dir"}.
 
-    codex_review.py run <repo> <change> --worktree WT --base REF [--timeout S]
+    codex_review.py run <repo> <change> --worktree WT [--phase code|spec] [--base REF] [--timeout S]
                         [--max-rounds N] [--codex-arg ARG ...]
         Run `codex exec` inside WT with the adversarial prompt and the findings
         schema, check the answer, and save it to
         <repo>/openspec/changes/<change>/codex-review/round-<n>.json.
         Prints JSON: {"round", "verdict", "counts", "saved", "log"}.
+
+    --phase spec reviews the plan (proposal/specs/design/tasks) before apply: Codex
+    runs read-only, the answer follows spec-findings.schema.json and is saved to
+    codex-review/spec-round-<n>.json. Spec rounds and failures are counted apart
+    from the code review (default limit 1, timeout 600 s). --base is not used.
 
     codex_review.py cleanup --worktree WT
         Remove the worktree (only ones this script created).
@@ -37,6 +42,25 @@ from pathlib import Path
 PLUGIN = Path(__file__).resolve().parent.parent
 SCHEMA = PLUGIN / "schemas" / "findings.schema.json"
 PROMPT = PLUGIN / "prompts" / "adversarial-review.md"
+
+
+class Phase:
+    """What differs between reviewing the implementation (code) and the plan (spec)."""
+
+    def __init__(self, name, schema, prompt, prefix, failures_file, sandbox, extends, max_rounds, timeout, needs_diff):
+        self.name, self.schema, self.prompt = name, schema, prompt
+        self.prefix, self.failures_file = prefix, failures_file
+        self.sandbox, self.extends = sandbox, extends
+        self.max_rounds, self.timeout, self.needs_diff = max_rounds, timeout, needs_diff
+
+
+PHASES = {
+    "code": Phase("code", SCHEMA, PROMPT, "round", "failures.jsonl", "workspace-write", ":workspace", 2, 900, True),
+    "spec": Phase(
+        "spec", PLUGIN / "schemas" / "spec-findings.schema.json", PLUGIN / "prompts" / "spec-review.md",
+        "spec-round", "spec-failures.jsonl", "read-only", ":read-only", 1, 600, False,
+    ),
+}
 WT_ROOT = Path(tempfile.gettempdir()) / "openspec-review"
 DEFAULT_ALLOW = [r"^(git@|https://|ssh://git@)(github\.com|gitlab\.com)[:/]tatoflam/"]
 ALLOWLIST_FILE = Path(
@@ -141,27 +165,28 @@ def review_dir(cdir: Path) -> Path:
 MAX_FAILED_ATTEMPTS = 2
 
 
-def failures(cdir: Path, n: int) -> int:
-    log = review_dir(cdir) / "failures.jsonl"
+def failures(cdir: Path, n: int, phase: Phase = PHASES["code"]) -> int:
+    log = review_dir(cdir) / phase.failures_file
     if not log.is_file():
         return 0
     return sum(json.loads(line).get("round") == n for line in log.read_text().splitlines() if line.strip())
 
 
-def record_failure(cdir: Path, n: int, message: str) -> None:
+def record_failure(cdir: Path, n: int, message: str, phase: Phase = PHASES["code"]) -> None:
     review_dir(cdir).mkdir(exist_ok=True)
-    with (review_dir(cdir) / "failures.jsonl").open("a") as f:
+    with (review_dir(cdir) / phase.failures_file).open("a") as f:
         f.write(json.dumps({"round": n, "message": message}, ensure_ascii=False) + "\n")
 
 
-def next_round(cdir: Path, max_rounds: int) -> int:
-    done = len(list(review_dir(cdir).glob("round-*.json")))
+def next_round(cdir: Path, max_rounds: int, phase: Phase = PHASES["code"]) -> int:
+    done = len(list(review_dir(cdir).glob(f"{phase.prefix}-*.json")))
     n = done + 1
+    label = "仕様の検証" if phase.name == "spec" else "検証"
     if n > max_rounds:
-        raise Refused(f"検証は {max_rounds} 回までです（済み: {done} 回）。残りの指摘は tato に判断を仰いでください。")
-    if failures(cdir, n) >= MAX_FAILED_ATTEMPTS:
+        raise Refused(f"{label}は {max_rounds} 回までです（済み: {done} 回）。残りの指摘は tato に判断を仰いでください。")
+    if failures(cdir, n, phase) >= MAX_FAILED_ATTEMPTS:
         raise Refused(
-            f"{n} 回目の検証は {MAX_FAILED_ATTEMPTS} 回失敗しています（{review_dir(cdir) / 'failures.jsonl'}）。"
+            f"{n} 回目の{label}は {MAX_FAILED_ATTEMPTS} 回失敗しています（{review_dir(cdir) / phase.failures_file}）。"
             "原因を tato に伝えて判断を仰いでください。"
         )
     return n
@@ -205,14 +230,14 @@ def wt_root() -> Path:
     return WT_ROOT
 
 
-def snapshot(root: Path, change: str, n: int, base: str) -> Path:
+def snapshot(root: Path, change: str, n: int, base: str | None, tag: str = "r") -> Path:
     """Copy HEAD + uncommitted + untracked (not ignored) files into a standalone clone.
 
     A standalone clone (not a worktree) so that the original repository can be made
     unreadable to Codex: a worktree would need to read the original `.git`.
     """
     wt_root()
-    parent = Path(tempfile.mkdtemp(prefix=f"{root.name}-{change}-r{n}-", dir=WT_ROOT))
+    parent = Path(tempfile.mkdtemp(prefix=f"{root.name}-{change}-{tag}{n}-", dir=WT_ROOT))
     wt = parent / "wt"
     try:
         head = git("rev-parse", "HEAD", cwd=root).strip()
@@ -237,7 +262,7 @@ def snapshot(root: Path, change: str, n: int, base: str) -> Path:
             "commit", "--no-verify", "--allow-empty", "-q", "-m", "openspec-review snapshot",
             cwd=wt,
         )
-        if not git("diff", "--name-only", base, "HEAD", cwd=wt).strip():
+        if base is not None and not git("diff", "--name-only", base, "HEAD", cwd=wt).strip():
             raise Refused(f"base {base[:12]} からの差分が空です。--base で変更の前の commit を指定してください")
     except Exception:
         remove_worktree(wt)
@@ -285,12 +310,12 @@ def deny_read_paths(root: Path, wt: Path) -> list[str]:
     return paths
 
 
-def permission_args(root: Path, wt: Path) -> list[str]:
-    """`codex exec` config overrides: workspace-write, minus reads of the denied paths."""
+def permission_args(root: Path, wt: Path, extends: str = ":workspace") -> list[str]:
+    """`codex exec` config overrides: the phase's base profile, minus reads of the denied paths."""
     table = ", ".join(f"{json.dumps(p)} = \"deny\"" for p in deny_read_paths(root, wt))
     return [
         "-c", f'default_permissions="{PROFILE}"',
-        "-c", f'permissions.{PROFILE}.extends=":workspace"',
+        "-c", f'permissions.{PROFILE}.extends="{extends}"',
         "-c", f"permissions.{PROFILE}.filesystem={{{table}}}",
     ]
 
@@ -328,18 +353,23 @@ def schema_errors(value: object, schema: dict, path: str = "$") -> list[str]:
         for k, sub in props.items():
             if k in value:
                 errs += schema_errors(value[k], sub, f"{path}.{k}")
+    if isinstance(value, str) and len(value) < schema.get("minLength", 0):
+        errs.append(f"{path}: shorter than {schema['minLength']}")
     if isinstance(value, list) and "items" in schema:
         for i, item in enumerate(value):
             errs += schema_errors(item, schema["items"], f"{path}[{i}]")
     return errs
 
 
-def parse_answer(text: str) -> dict:
+def parse_answer(text: str, phase: Phase = PHASES["code"]) -> dict:
     try:
         data = json.loads(text)
     except json.JSONDecodeError as e:
         raise CodexFailed(f"Codex の答えが JSON として読めません: {e}") from e
-    errs = schema_errors(data, json.loads(SCHEMA.read_text()))
+    errs = schema_errors(data, json.loads(phase.schema.read_text()))
+    if phase.name == "spec" and not errs:
+        # the schema sent to Codex stays within what structured output accepts; check the rest here
+        errs = [f"$.findings[{i}].quote: empty" for i, f in enumerate(data["findings"]) if not f["quote"].strip()]
     if errs:
         raise CodexFailed("Codex の答えが形に合いません:\n  " + "\n  ".join(errs[:20]))
     return data
@@ -348,10 +378,17 @@ def parse_answer(text: str) -> dict:
 # ---------------------------------------------------------------- codex run
 
 
-def build_prompt(change: str, base: str, n: int, max_rounds: int) -> str:
+def build_prompt(change: str, base: str | None, n: int, max_rounds: int, phase: Phase = PHASES["code"]) -> str:
     cdir = f"openspec/changes/{change}"
     previous = ""
-    if n > 1:
+    if phase.name == "spec" and n > 1:
+        previous = (
+            "## Previous spec reviews\n\n"
+            f"Earlier findings are in `{cdir}/codex-review/spec-round-*.json`, and the decisions on them are in the "
+            f"`## Spec review` section of `{cdir}/codex-review.md`. Check that accepted items were reflected in the plan, "
+            "do not repeat items the human decided against unless the plan changed, then look for new problems."
+        )
+    elif n > 1:
         previous = (
             "## Previous rounds\n\n"
             f"Earlier findings are in `{cdir}/codex-review/round-*.json`, and the engineer's response to each "
@@ -360,19 +397,21 @@ def build_prompt(change: str, base: str, n: int, max_rounds: int) -> str:
             "reproduced, check whether the reason holds; if it does not, report it again with stronger "
             "evidence. Then look for new problems, including ones the fixes introduced."
         )
-    return PROMPT.read_text().format(
+    return phase.prompt.read_text().format(
         change=change, change_dir=cdir, base=base, round=n, max_rounds=max_rounds, previous=previous
     )
 
 
-def run_codex(wt: Path, prompt: str, timeout: int, extra: list[str], perms: list[str]) -> tuple[str, Path]:
+def run_codex(
+    wt: Path, prompt: str, timeout: int, extra: list[str], perms: list[str], phase: Phase = PHASES["code"]
+) -> tuple[str, Path]:
     out = wt.parent / "last-message.json"
     log = wt.parent / "codex.log"
     cmd = [
         "codex", "exec",
-        "--sandbox", "workspace-write",
+        "--sandbox", phase.sandbox,
         "--ephemeral",
-        "--output-schema", str(SCHEMA),
+        "--output-schema", str(phase.schema),
         "-o", str(out),
         *perms,
         *extra,
@@ -398,40 +437,58 @@ def run_codex(wt: Path, prompt: str, timeout: int, extra: list[str], perms: list
 # ---------------------------------------------------------------- commands
 
 
+def _phase(a: argparse.Namespace) -> tuple[Phase, int]:
+    phase = PHASES[a.phase]
+    return phase, a.max_rounds if a.max_rounds is not None else phase.max_rounds
+
+
 def cmd_prepare(a: argparse.Namespace) -> dict:
+    phase, max_rounds = _phase(a)
     root = repo_root(a.repo)
     cdir = change_dir(root, a.change)
     check_codex()
     check_validate(root, a.change)
     check_allowed(root)
-    n = next_round(cdir, a.max_rounds)
-    base = git("rev-parse", a.base, cwd=root).strip() if a.base else default_base(root, a.change)
-    wt = snapshot(root, a.change, n, base)
-    return {"worktree": str(wt), "round": n, "base": base, "change_dir": str(cdir)}
+    n = next_round(cdir, max_rounds, phase)
+    if phase.needs_diff:
+        base = git("rev-parse", a.base, cwd=root).strip() if a.base else default_base(root, a.change)
+        wt = snapshot(root, a.change, n, base)
+    else:
+        base = None
+        wt = snapshot(root, a.change, n, None, tag="s")
+    return {"phase": phase.name, "worktree": str(wt), "round": n, "base": base, "change_dir": str(cdir)}
 
 
 def cmd_run(a: argparse.Namespace) -> dict:
+    phase, max_rounds = _phase(a)
     root = repo_root(a.repo)
     cdir = change_dir(root, a.change)
     wt = Path(a.worktree).resolve()
     if WT_ROOT.resolve() not in wt.parents or not wt.is_dir():
         raise Refused(f"{wt} は prepare が作った worktree ではありません")
+    if phase.needs_diff and not a.base:
+        raise Refused("実装の検証には --base が要ります（prepare が返した base を渡してください）")
     check_codex()
     check_allowed(root)
-    n = next_round(cdir, a.max_rounds)
+    n = next_round(cdir, max_rounds, phase)
+    timeout = a.timeout if a.timeout is not None else phase.timeout
     try:
-        prompt = build_prompt(a.change, a.base, n, a.max_rounds)
-        text, log = run_codex(wt, prompt, a.timeout, a.codex_arg or [], permission_args(root, wt))
-        data = parse_answer(text)
+        prompt = build_prompt(a.change, a.base if phase.needs_diff else None, n, max_rounds, phase)
+        text, log = run_codex(wt, prompt, timeout, a.codex_arg or [], permission_args(root, wt, phase.extends), phase)
+        data = parse_answer(text, phase)
     except CodexFailed as e:
-        record_failure(cdir, n, str(e))
+        record_failure(cdir, n, str(e), phase)
         raise
     rdir = review_dir(cdir)
     rdir.mkdir(exist_ok=True)
-    saved = rdir / f"round-{n}.json"
+    saved = rdir / f"{phase.prefix}-{n}.json"
     saved.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
     counts = {s: sum(f["severity"] == s for f in data["findings"]) for s in ("critical", "major", "minor")}
-    return {"round": n, "verdict": data["verdict"], "counts": counts, "saved": str(saved), "log": str(log)}
+    result = {"phase": phase.name, "round": n, "verdict": data["verdict"], "counts": counts,
+              "saved": str(saved), "log": str(log)}
+    if phase.name == "spec":
+        result["directions"] = {d: sum(f["direction"] == d for f in data["findings"]) for d in ("missing", "over-scope")}
+    return result
 
 
 def cmd_cleanup(a: argparse.Namespace) -> dict:
@@ -445,15 +502,17 @@ def main(argv: list[str] | None = None) -> int:
     pp = sub.add_parser("prepare")
     pp.add_argument("repo")
     pp.add_argument("change")
+    pp.add_argument("--phase", choices=sorted(PHASES), default="code")
     pp.add_argument("--base")
-    pp.add_argument("--max-rounds", type=int, default=2)
+    pp.add_argument("--max-rounds", type=int, default=None, help="default: 2 (code), 1 (spec)")
     pr = sub.add_parser("run")
     pr.add_argument("repo")
     pr.add_argument("change")
     pr.add_argument("--worktree", required=True)
-    pr.add_argument("--base", required=True)
-    pr.add_argument("--timeout", type=int, default=900)
-    pr.add_argument("--max-rounds", type=int, default=2)
+    pr.add_argument("--phase", choices=sorted(PHASES), default="code")
+    pr.add_argument("--base", help="required for --phase code")
+    pr.add_argument("--timeout", type=int, default=None, help="seconds; default: 900 (code), 600 (spec)")
+    pr.add_argument("--max-rounds", type=int, default=None, help="default: 2 (code), 1 (spec)")
     pr.add_argument("--codex-arg", action="append", help="extra argument for codex exec (repeatable)")
     pc = sub.add_parser("cleanup")
     pc.add_argument("--worktree", required=True)

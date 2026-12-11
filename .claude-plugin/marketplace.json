@@ -52,8 +52,8 @@
     {
       "name": "openspec-review",
       "source": "./openspec-review",
-      "description": "Adversarial review of an OpenSpec change by a second model: after Claude applies a change, OpenAI Codex reviews it as a junior engineer's work in a disposable git worktree, runs things to find counter-evidence, and returns schema-bound findings that Claude reproduces before fixing or rejecting. Bounded rounds, allow-listed repos only.",
-      "version": "0.1.0",
+      "description": "Adversarial review of an OpenSpec change by a second model (OpenAI Codex), at two points: before apply, Codex reads the plan and reports what is missing and what is over-scoped against the proposal's Why (scope decisions go to the human); after apply, Codex reviews the change as a junior engineer's work in a disposable git worktree, runs things to find counter-evidence, and returns schema-bound findings that Claude reproduces before fixing or rejecting. Bounded rounds, allow-listed repos only.",
+      "version": "0.2.0",
       "author": {
         "name": "tatoflam"
       },

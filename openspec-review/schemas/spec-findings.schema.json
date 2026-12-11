@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "openspec-codex-spec-review findings",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["verdict", "summary", "files_read", "findings"],
+  "properties": {
+    "verdict": {"type": "string", "enum": ["ready", "revise"]},
+    "summary": {"type": "string"},
+    "files_read": {"type": "array", "items": {"type": "string"}},
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "direction", "category", "severity", "artifact", "location", "quote", "why_link", "claim", "suggestion", "confidence"],
+        "properties": {
+          "id": {"type": "string"},
+          "direction": {"type": "string", "enum": ["missing", "over-scope"]},
+          "category": {"type": "string", "enum": ["missing-scenario", "ambiguity", "contradiction", "untestable", "unjustified", "scope-creep", "other"]},
+          "severity": {"type": "string", "enum": ["critical", "major", "minor"]},
+          "artifact": {"type": "string", "enum": ["proposal", "specs", "design", "tasks"]},
+          "location": {"type": "string"},
+          "quote": {"type": "string"},
+          "why_link": {"type": ["string", "null"]},
+          "claim": {"type": "string"},
+          "suggestion": {"type": "string"},
+          "confidence": {"type": "string", "enum": ["high", "medium", "low"]}
+        }
+      }
+    }
+  }
+}

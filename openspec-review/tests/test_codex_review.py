@@ -416,5 +416,136 @@ class Schema(unittest.TestCase):
         self.assertNotIn("{", p.split("## What to look for")[0].replace("{change}", ""))
 
 
+SPEC_VALID = {
+    "verdict": "revise",
+    "summary": "read the plan",
+    "files_read": ["openspec/changes/add-thing/proposal.md"],
+    "findings": [
+        {
+            "id": "S1", "direction": "missing", "category": "missing-scenario", "severity": "major",
+            "artifact": "specs", "location": "spec.md / Requirement: X", "quote": "the system SHALL x",
+            "why_link": "users lose data", "claim": "no scenario for empty input", "suggestion": "add one",
+            "confidence": "high",
+        },
+        {
+            "id": "S2", "direction": "over-scope", "category": "unjustified", "severity": "minor",
+            "artifact": "design", "location": "design.md / D3", "quote": "support 600 nested lists",
+            "why_link": None, "claim": "no Why for this", "suggestion": "drop it", "confidence": "medium",
+        },
+    ],
+}
+
+
+class SpecPhase(Base):
+    def spec_prepare(self, *extra, **env):
+        code, out = self.cli("prepare", str(self.repo), "add-thing", "--phase", "spec", *extra, **env)
+        if code == 0:
+            self.worktrees.append(out["worktree"])
+        return code, out
+
+    def spec_run(self, *extra, **env):
+        code, out = self.spec_prepare(*extra)
+        self.assertEqual(code, 0, out)
+        env.setdefault("FAKE_CODEX_ANSWER", json.dumps(SPEC_VALID))
+        r = self.cli("run", str(self.repo), "add-thing", "--worktree", out["worktree"], "--phase", "spec", *extra, **env)
+        return (*r, out)
+
+    def test_valid_spec_answer_saved_read_only(self):
+        code, out, prep = self.spec_run()
+        self.assertEqual(code, 0, out)
+        self.assertIsNone(prep["base"])
+        self.assertEqual(out["phase"], "spec")
+        self.assertEqual(out["verdict"], "revise")
+        self.assertEqual(out["directions"], {"missing": 1, "over-scope": 1})
+        self.assertEqual(Path(out["saved"]).name, "spec-round-1.json")
+        call = json.loads((self.tmp / "codex-call.json").read_text())
+        args = call["args"]
+        self.assertEqual(args[:3], ["exec", "--sandbox", "read-only"])
+        self.assertIn(str(cr.PHASES["spec"].schema), args)
+        self.assertIn('permissions.openspec_review.extends=":read-only"', args)
+        self.assertIn("Do not run tests", call["prompt"])
+        self.assertIn("openspec/changes/add-thing/", call["prompt"])
+
+    def test_empty_diff_is_fine_for_spec(self):
+        sh("git", "add", "-A", cwd=self.repo)
+        sh("git", "commit", "-q", "-m", "all", cwd=self.repo)
+        code, out = self.spec_prepare("--base", "HEAD")
+        self.assertEqual(code, 0, out)
+
+    def test_second_spec_round_refused_by_default(self):
+        code, out, _ = self.spec_run()
+        self.assertEqual(code, 0, out)
+        code, out = self.spec_prepare()
+        self.assertEqual(code, 2)
+        self.assertIn("仕様の検証は 1 回まで", out["message"])
+        code, out = self.spec_prepare("--max-rounds", "2")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out["round"], 2)
+
+    def test_code_review_counts_separately(self):
+        code, out, _ = self.spec_run()
+        self.assertEqual(code, 0, out)
+        code, out = self.prepare()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out["round"], 1)
+
+    def test_quote_required(self):
+        bad = json.loads(json.dumps(SPEC_VALID))
+        bad["findings"][0]["quote"] = "  "
+        code, out, _ = self.spec_run(FAKE_CODEX_ANSWER=json.dumps(bad))
+        self.assertEqual(code, 3)
+        self.assertIn("quote", out["message"])
+        rdir = self.repo / "openspec/changes/add-thing/codex-review"
+        self.assertFalse(list(rdir.glob("spec-round-*.json")))
+        self.assertTrue((rdir / "spec-failures.jsonl").is_file())
+        self.assertFalse((rdir / "failures.jsonl").exists())
+
+    def test_code_answer_shape_rejected_for_spec(self):
+        code, out, _ = self.spec_run(FAKE_CODEX_ANSWER=json.dumps(VALID))
+        self.assertEqual(code, 3)
+
+    def test_validate_gate_applies(self):
+        code, out = self.spec_prepare(FAKE_OPENSPEC_FAIL="1")
+        self.assertEqual(code, 2)
+
+    def test_code_run_still_requires_base(self):
+        code, out = self.prepare()
+        self.assertEqual(code, 0, out)
+        code, out = self.cli("run", str(self.repo), "add-thing", "--worktree", out["worktree"])
+        self.assertEqual(code, 2)
+        self.assertIn("--base", out["message"])
+
+
+class SpecSchema(unittest.TestCase):
+    def test_strict_shape_and_validator(self):
+        schema = json.loads(cr.PHASES["spec"].schema.read_text())
+        self.assertEqual(cr.schema_errors(SPEC_VALID, schema), [])
+        bad = json.loads(json.dumps(SPEC_VALID))
+        bad["findings"][0]["direction"] = "sideways"
+        del bad["findings"][1]["quote"]
+        errs = cr.schema_errors(bad, schema)
+        self.assertTrue(any("sideways" in e for e in errs))
+        self.assertTrue(any("missing quote" in e for e in errs))
+
+    def test_every_object_strict(self):
+        def walk(s, path="$"):
+            if s.get("type") == "object":
+                self.assertIs(s.get("additionalProperties"), False, path)
+                self.assertEqual(set(s["required"]), set(s["properties"]), path)
+                for k, v in s["properties"].items():
+                    walk(v, f"{path}.{k}")
+            if "items" in s:
+                walk(s["items"], f"{path}[]")
+
+        walk(json.loads(cr.PHASES["spec"].schema.read_text()))
+
+    def test_spec_prompt_placeholders(self):
+        p = cr.build_prompt("add-thing", None, 1, 1, cr.PHASES["spec"])
+        for s in ("add-thing", "openspec/changes/add-thing/", "round 1 of at most 1", "over-scope", "why_link"):
+            self.assertIn(s, p)
+        self.assertNotIn("Previous spec reviews", p)
+        self.assertIn("Previous spec reviews", cr.build_prompt("add-thing", None, 2, 2, cr.PHASES["spec"]))
+
+
 if __name__ == "__main__":
     unittest.main()

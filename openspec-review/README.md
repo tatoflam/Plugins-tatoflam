@@ -6,7 +6,8 @@ OpenSpec の変更を、実装した Claude とは別のモデル（OpenAI の C
 - Codex は成果物をジュニアのエンジニアのものとみなして疑い、使い捨てのスナップショット（独立した clone）の中で実際に動かして反証を探します。サンドボックスからは元の repo や認証情報を読めなくします
 - Codex の答えは JSON Schema で縛ります（重大度・分類・場所・主張・根拠・再現手順・確度）
 - Claude は Codex の指摘を 1 件ずつ再現してから、直すか、理由を付けて退けます。そのあと再検証させます（最大 2 回）
-- 経過は `openspec/changes/<change>/codex-review.md` と `codex-review/round-<n>.json` に残ります。archive すると変更と一緒に移ります
+- apply の前に、計画（proposal / specs / design / tasks）だけを Codex に読ませる**仕様の検証**もできます（任意、1 回）。「足りない」と「作りすぎ」の両方を、proposal の Why との対応つきで指摘させ、範囲の判断は人がします
+- 経過は `openspec/changes/<change>/codex-review.md` と `codex-review/round-<n>.json`・`spec-round-<n>.json` に残ります。archive すると変更と一緒に移ります
 
 ## 3 つの検証の分担
 
@@ -14,9 +15,18 @@ OpenSpec の変更を、実装した Claude とは別のモデル（OpenAI の C
 |---|---|---|
 | `openspec validate --strict` | CLI | 成果物の構造。これが通らなければ Codex を呼びません |
 | `openspec-verify-change`（OpenSpec の custom プロファイル、任意） | Claude | タスクの完了状況、要件と実装の対応（助言） |
-| **`openspec-codex-review`**（このプラグイン） | Codex | 仕様との食い違い、抜けたテスト、境界条件、セキュリティ、黙って失敗する箇所を、動かして反証する |
+| **`openspec-codex-spec-review`**（このプラグイン、apply の前） | Codex | 計画の漏れ・曖昧さ・矛盾・テストできない要件と、Why に結びつかない要件（作りすぎ）を読んで指摘する。動かさない |
+| **`openspec-codex-review`**（このプラグイン、apply の後） | Codex | 仕様との食い違い、抜けたテスト、境界条件、セキュリティ、黙って失敗する箇所を、動かして反証する |
 
 ## 使い方
+
+propose が終わったら（apply の前）、計画を検証させられます:
+
+```
+/openspec-review:openspec-codex-spec-review <change>
+```
+
+または「仕様を Codex で検証して」と頼みます。Codex は読み取り専用のサンドボックスで計画と既存の spec・コードを読むだけです。Claude は指摘を「反映する案」「退ける」「人が決める」に分け、作りすぎの指摘と要件を足す指摘は必ず人に上げます。人が決めるまで計画は書き換えません。
 
 apply が終わったら、次を呼びます:
 
@@ -87,15 +97,20 @@ Codex に見せると、その repo のコードと成果物が OpenAI に送ら
 ## 費用
 
 - ChatGPT のプラン（Plus / Pro など）でログインしていれば、プランの枠を使います。枠には 5 時間ごとと週ごとの上限があります
-- 1 回の上限は 15 分（`--timeout`）です。1 つの変更につき最大 2 回までです（`--max-rounds`）。失敗した実行も数え、同じ回の失敗が 2 回になったら止まります
+- 実装の検証: 1 回の上限は 15 分（`--timeout`）です。1 つの変更につき最大 2 回までです（`--max-rounds`）。
+- 仕様の検証: 1 回の上限は 10 分、1 つの変更につき 1 回までです。依存の導入も要らないので、実装の検証より軽く済みます。回数と失敗は実装の検証とは別に数えます。
+- どちらも失敗した実行を数え、同じ回の失敗が 2 回になったら止まります
 - API キーでログインすると、API の従量課金になります
 
 ## 中身
 
 | パス | 役割 |
 |---|---|
+| `skills/openspec-codex-spec-review/SKILL.md` | 仕様の検証の流れ（選ぶ → prepare → run → 確かめて仕分け → 記録して人に示す → cleanup） |
 | `skills/openspec-codex-review/SKILL.md` | 流れ（選ぶ → prepare → 依存 → run → 再現と処置 → 記録 → 再検証 → cleanup） |
 | `scripts/codex_review.py` | 機械的な手順（`prepare` / `run` / `cleanup`）。標準ライブラリだけで動きます |
-| `schemas/findings.schema.json` | Codex の答えの形 |
-| `prompts/adversarial-review.md` | Codex へのプロンプト |
+| `schemas/findings.schema.json` | 実装の検証の答えの形 |
+| `schemas/spec-findings.schema.json` | 仕様の検証の答えの形（方向・引用・Why との対応） |
+| `prompts/adversarial-review.md` | 実装の検証のプロンプト |
+| `prompts/spec-review.md` | 仕様の検証のプロンプト |
 | `tests/test_codex_review.py` | 偽の `codex` / `openspec` を使ったテスト（`python3 -m unittest discover -s openspec-review/tests`） |
