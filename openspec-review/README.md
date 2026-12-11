@@ -75,8 +75,10 @@ Codex に見せると、その repo のコードと成果物が OpenAI に送ら
 
 `notify check`（設定の事前検査）を propose → apply し、Codex に 2 回検証させた。
 
-- 2 回とも verdict fail、指摘は 7 件ずつ（critical と major だけ）。14 件すべて Claude が再現でき、直した（誤検知 0）。
+- 2 回とも verdict fail、指摘は 7 件ずつ（critical と major だけ）。14 件すべて Claude が再現でき、直した（誤検知 0）。tato の指示で上限を 3 に上げて 1 回追加したところ、さらに 6 件（すべて再現・直した）。
 - 1 回目は、テストが 26 件すべて通る状態で、シークレットの表示・例外で落ちる設定・実行時との食い違いを見つけた。2 回目は、1 回目の直しの不十分さ（名前らしい形のシークレットが漏れる）を見つけた。
+- 学び: 秘密の値の表示のように「伏せ方」を足し続ける直しは、回ごとに抜け道を指摘された。3 回目で「その値を出さない」形に改めた。同じ種類の指摘が 2 回続いたら、直し方の方針を変える。
+- 上限を超えて回すときは `prepare`・`run` の両方に `--max-rounds 3` を渡す。
 - `--sandbox workspace-write` と読み取り禁止のプロファイル（`-c default_permissions=...`）は一緒に使えた（codex 0.175.0）。
 - 既定のモデルは `gpt-6.2-sol`、reasoning effort は `none` だった。強めるなら `--codex-arg=-c --codex-arg='model_reasoning_effort="high"'` を渡す（未検証）。
 - ログに「approval: on-request だが exec は承認の求めをすぐ断る」という警告が出る。サンドボックスの外に出る操作が断られるだけなので、そのままでよい。
