@@ -31,3 +31,19 @@ Codex の要約: read-only での隔離と指摘の仕分けに食い違う指�
 | S6 | 足す | spec の要件と D11: prepare が `origin.json` を書き、run が repo・変更・段・回を照らす（実装の検証にも効く）。テスト追加 |
 | S7 | 退ける | 追跡されない参考の箇条で、この repo の進め方として tato が決めたもの |
 | S8 | 退ける | 同じく参考の箇条。archive の前に決める事柄として残す |
+
+## Spec review 2（2026-12-14、verdict revise、`--max-rounds 2` は tato の指示）
+
+Codex の要約: 1 回目の 6 件の決定はすべて計画に反映されている。新たに、引用の確かめが正当な over-scope の指摘を捨てうること、反映する案の承認の手順が欠けていること、run の書き方に上限の引き上げが無いこと、引用できない over-scope を求める記述、herder の変更への依存が見つかった。
+
+実行: herder の子の端末（t3f `cx-s2-add-codex-spec-review`、親 t1y、ラベル role/phase/change/round）で動かし、`hc read` で進み具合が見え、`result.json` から結果を読み、`hc rm` で消した（add-codex-review-herder の task 3.1）。
+
+| ID | 方向 | 重大度 | 分類 | 場所 | 指摘 | Why との対応 | 仕分け | 理由 |
+|---|---|---|---|---|---|---|---|---|
+| S9 | missing | critical | contradiction | specs / Requirement: Scope decisions go to the human | 「`why_link` が Why にあるか確かめる」を字句どおりに読むと、`why_link: null` の正当な over-scope を退けてしまう | 「仕様の段階で…直す範囲を先に人が決められる」 | 反映する案 | 実在。「`why_link` が null でなければ Why にあるかを確かめる」と書き、null で引用が実在する指摘が人に届くシナリオを足すだけ |
+| S10 | missing | major | missing-scenario | tasks.md 3.1 / SKILL 5 | 指摘ごとの承認（S3）を入れたのに、SKILL の手順は「人が決める」だけを示し、「反映する案」の承認を求める段が無い | 同上 | 反映する案 | 実在（SKILL 98 行目）。手順に「反映する案も 1 件ずつ示して可否をもらう」を足すだけ（S3 の決定の続き） |
+| S11 | missing | critical | contradiction | design D5 / SKILL 3 | `--max-rounds` を prepare だけに書いていて、run の書き方に無い。そのまま従うと 2 回目の run が断られる | 同上 | 反映する案 | 実在。今回は手で両方に付けて回した。上限の引き上げは prepare と run の両方に付けると書くだけ |
+| S12 | over-scope | minor | scope-creep | design D6 | Why に結びつかない新しい要件は「over-scope 側で扱う」とあるが、計画に無いものは引用できない | なし | 人が決める（推奨: 直す） | 実在。プロンプトは既に「計画にあるものだけ over-scope、無いものは報告しない」と書いていて、D6 の言い方だけがずれている |
+| S13 | over-scope | minor | scope-creep | tasks.md 5.4 | 2 回目の仕様の検証のタスクが herder の端末と別の変更のタスクに依存している | なし | 人が決める（推奨: 直す） | 実在。5.4 は記録の確認だけを条件にし、端末の選び方は任意にして、herder の条件は add-codex-review-herder 側に置く |
+
+人が決めること: 2（S12・S13）。反映する案: 3（S9〜S11、範囲は変えない。S3 の決定により、直すのは tato の可否の後）。退ける: 0。

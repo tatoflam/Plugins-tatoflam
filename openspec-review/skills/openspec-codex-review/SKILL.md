@@ -55,15 +55,18 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/codex_review.py" run "$(git rev-parse --s
 `run` を herder の子の端末で起こし、`hc ls` で誰が何をしているか見えるようにする。上のコマンドの代わりに:
 
 ```bash
+SPACE="$(hc get "$HC_TERMINAL_ID" --json | python3 -c 'import json,sys;print(json.load(sys.stdin)["labels"].get("herdr.space",""))')"
 hc run --bg --no-notify --name <名前> --cwd "$(git rev-parse --show-toplevel)" \
   --label role=codex-review --label phase=code --label change=<change> --label round=<n> \
+  ${SPACE:+--label herdr.space="$SPACE" --label herdr.tab=cx-c<n>} \
   -- env PATH="$PATH" TMPDIR="$TMPDIR" python3 "${CLAUDE_PLUGIN_ROOT}/scripts/codex_review.py" run \
   "$(git rev-parse --show-toplevel)" <change> --worktree <worktree> --base <base>
 ```
 
 - `<名前>` は `cx-c<n>-<change>` を 32 文字で切ったもの（`a-z 0-9 - _` 以外は `-` に）。`<n>` は prepare が返した `round`
+- `herdr.space` は親（この Claude の端末）と同じにし、`herdr.tab` を `cx-c<n>` にする。herdr のアプリのウィンドウに出て、tato が横から見られるようにするため（親に `herdr.space` が無ければ付けない）
 - `PATH` と `TMPDIR` を渡すのは、端末の環境が違っても `codex` が見つかり、写しの置き場が prepare と同じになるようにするため
-- 終わりは Bash の `run_in_background` で `hc wait <名前> --timeout 960` を走らせて待つ。`reason: timeout` で戻ったら待ち直す
+- 終わりは Bash の `run_in_background` で `hc wait <名前> --timeout 960` を走らせて待つ。`reason: timeout` や `reason: message`（誰かからの連絡）で戻ったら、`result.json` がまだ無いことを確かめて待ち直す
 - 結果は画面ではなく `<worktree の親>/result.json`（標準出力と同じ 1 行の JSON）から読む。読んだら `hc rm <名前>` で端末を消す
 - tato は `hc read <名前>` / `hc attach <名前>` で Codex の進み具合を見られる
 - `hc run` が名前の重なりで失敗したら、名前を変えずに tato に伝えて止まる

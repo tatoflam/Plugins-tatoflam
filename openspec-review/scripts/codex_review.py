@@ -410,13 +410,22 @@ def build_prompt(change: str, base: str | None, n: int, max_rounds: int, phase: 
     )
 
 
+# terminal control sequences (CSI, OSC, other ESC) and C0 controls except tab and newline
+_CONTROL = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b.?|[\x00-\x08\x0b-\x1f\x7f]")
+
+
+def _printable(line: bytes) -> bytes:
+    """Codex's output quotes repository content: keep escape sequences off the terminal (the log keeps raw bytes)."""
+    return _CONTROL.sub(b"", line.rstrip(b"\r\n")) + (b"\n" if line.endswith(b"\n") else b"")
+
+
 def _tee(src, logf) -> None:
     """Copy Codex's output line by line to the log and to stderr (the terminal)."""
     for line in iter(src.readline, b""):
         logf.write(line)
         logf.flush()
         try:
-            sys.stderr.buffer.write(line)
+            sys.stderr.buffer.write(_printable(line))
             sys.stderr.flush()
         except (OSError, ValueError):
             pass
@@ -611,8 +620,18 @@ def main(argv: list[str] | None = None) -> int:
 def write_result(wt: Path, line: str) -> None:
     """Also leave the run's JSON beside the snapshot, for a caller that ran it in another terminal."""
     wt = wt.resolve()
-    if WT_ROOT.resolve() in wt.parents and wt.parent.is_dir():
-        (wt.parent / RESULT_FILE).write_text(line + "\n")
+    if not (WT_ROOT.resolve() in wt.parents and wt.parent.is_dir()):
+        return
+    # Codex can write to the temp dir and may plant a symlink named result.json:
+    # write a fresh file and rename it over the name (the rename replaces a link, never follows it)
+    fd, tmp = tempfile.mkstemp(prefix=".result-", dir=wt.parent)
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(line + "\n")
+        os.replace(tmp, wt.parent / RESULT_FILE)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 if __name__ == "__main__":

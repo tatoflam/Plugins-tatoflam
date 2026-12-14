@@ -1,0 +1,88 @@
+{
+  "verdict": "revise",
+  "summary": "The plan reflects all six accepted round-one decisions. Round two found that the evidence check can discard valid over-scope findings, proposed fixes lack a complete approval step, and the documented workflow omits the round-limit override from run. The plan also asks for over-scope findings without an existing artifact to cite and makes verification depend on a separate herder change.",
+  "files_read": [
+    ".agents/skills/openspec/SKILL.md",
+    "openspec/changes/add-codex-spec-review/proposal.md",
+    "openspec/changes/add-codex-spec-review/design.md",
+    "openspec/changes/add-codex-spec-review/tasks.md",
+    "openspec/changes/add-codex-spec-review/specs/openspec-codex-spec-review/spec.md",
+    "openspec/changes/add-codex-spec-review/codex-review.md",
+    "openspec/changes/add-codex-spec-review/codex-review/spec-round-1.json",
+    "openspec/specs/openspec-codex-review/spec.md",
+    "openspec-review/scripts/codex_review.py",
+    "openspec-review/prompts/spec-review.md",
+    "openspec-review/skills/openspec-codex-spec-review/SKILL.md",
+    "openspec-review/schemas/spec-findings.schema.json",
+    "openspec-review/README.md",
+    "openspec/changes/add-codex-review-herder/proposal.md",
+    "openspec/changes/add-codex-review-herder/tasks.md"
+  ],
+  "findings": [
+    {
+      "id": "S9",
+      "direction": "missing",
+      "category": "contradiction",
+      "severity": "critical",
+      "artifact": "specs",
+      "location": "openspec/changes/add-codex-spec-review/specs/openspec-codex-spec-review/spec.md / Requirement: Scope decisions go to the human",
+      "quote": "Claude は各指摘について、まず引用が示された成果物の場所にあるか、`why_link` が proposal の Why にあるかを確かめなければならない（SHALL）。合わない指摘は、方向にかかわらず「退ける」とし、理由を記録する。",
+      "why_link": "仕様の段階で「足りない」と「作りすぎ」の両方を別のモデルに突かせれば、手戻りを減らし、直す範囲を先に人が決められる。",
+      "claim": "D4 explicitly permits `why_link: null` when no Why sentence supports the finding. The literal evidence check requires a match in Why, so a genuine unsupported requirement can be rejected before the over-scope scenario routes it to the human.",
+      "suggestion": "Define how Claude checks a null link and add a scenario where an exact artifact quote with genuinely absent Why support reaches the human.",
+      "confidence": "high"
+    },
+    {
+      "id": "S10",
+      "direction": "missing",
+      "category": "missing-scenario",
+      "severity": "major",
+      "artifact": "tasks",
+      "location": "openspec/changes/add-codex-spec-review/tasks.md / 3. スキルと文書",
+      "quote": "人に「人が決める」を示す",
+      "why_link": "仕様の段階で「足りない」と「作りすぎ」の両方を別のモデルに突かせれば、手戻りを減らし、直す範囲を先に人が決められる。",
+      "claim": "The per-finding approval gate from round one is in place, but task 3.1 and the skill's decision step only solicit decisions for items categorized as 「人が決める」. A review containing only 「反映する案」 has no explicit step for requesting the approval those edits now require.",
+      "suggestion": "Update the workflow to present proposed fixes for individual approval alongside scope decisions. Verify the workflow with a review containing only proposed fixes.",
+      "confidence": "high"
+    },
+    {
+      "id": "S11",
+      "direction": "missing",
+      "category": "contradiction",
+      "severity": "critical",
+      "artifact": "design",
+      "location": "openspec/changes/add-codex-spec-review/design.md / Decisions / D5",
+      "quote": "既定の上限は 1、`--max-rounds` で上げられる。",
+      "why_link": "仕様の段階で「足りない」と「作りすぎ」の両方を別のモデルに突かせれば、手戻りを減らし、直す範囲を先に人が決められる。",
+      "claim": "The helper checks the cap independently in prepare and run. The skill describes the override under prepare, but both documented run forms omit it. Following the workflow can therefore prepare an approved second-round snapshot and then refuse to run it.",
+      "suggestion": "Specify that an approved override applies to both commands and reflect it in each run form. Verify that a saved first round can be followed by an explicitly approved second round.",
+      "confidence": "high"
+    },
+    {
+      "id": "S12",
+      "direction": "over-scope",
+      "category": "scope-creep",
+      "severity": "minor",
+      "artifact": "design",
+      "location": "openspec/changes/add-codex-spec-review/design.md / Decisions / D6",
+      "quote": "結びつかないなら `over-scope` 側の指摘として扱い、`missing` にしない。",
+      "why_link": null,
+      "claim": "D6 applies this instruction to a new requirement the reviewer is considering proposing. If that requirement appears nowhere in the artifacts, there is nothing in the plan to flag as over-scope or quote as evidence.",
+      "suggestion": "Omit proposed additions that lack Why support. Reserve over-scope findings for material already present in the plan.",
+      "confidence": "high"
+    },
+    {
+      "id": "S13",
+      "direction": "over-scope",
+      "category": "scope-creep",
+      "severity": "minor",
+      "artifact": "tasks",
+      "location": "openspec/changes/add-codex-spec-review/tasks.md / 5. 仕様の検証 1 回目の指摘の反映（tato の決定: S1〜S6 は直す、S7・S8 は退ける） / 5.4",
+      "quote": "add-codex-review-herder の task 3.1 として herder の端末で動かす。",
+      "why_link": null,
+      "claim": "Task 5.4 is tracked and makes the second spec review depend on a specific terminal and another change's integration task. The specified evidence for this review is the saved result and decision record, both of which the direct workflow can produce. The herder proposal owns terminal integration separately.",
+      "suggestion": "Keep the authorized second review and its record checks in task 5.4. Make the choice of terminal optional and leave terminal-specific acceptance criteria in the herder change.",
+      "confidence": "high"
+    }
+  ]
+}

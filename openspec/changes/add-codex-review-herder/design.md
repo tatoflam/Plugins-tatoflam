@@ -29,11 +29,12 @@ hc run --bg --no-notify --name <名前> --cwd <repo> \
 ```
 
 - 名前は `cx-<c|s><n>-<変更名>` を 32 文字で切る（例 `cx-s1-add-codex-spec-review`）。herder の決まりの文字（`a-z 0-9 - _`）以外は `-` に置き換える。変更名は kebab-case なのでふつうは置き換えは起きない
+- `herdr.space` は親の端末のラベルを引き継ぎ、`herdr.tab` を `cx-<c|s><n>` にする。herdr のアプリのウィンドウはこの 2 つのラベルで端末を並べるので、無いと `hc ls` には出てもウィンドウに出ない（2 回目の試しで big-chief が気づいた）。親に `herdr.space` が無ければ付けない
 - `--no-notify`: 終わりは `hc wait` で受けるので、親（Claude）の入力に知らせの文を打ち込ませない
 - `env PATH="$PATH" TMPDIR="$TMPDIR"`: herder の端末の環境が Claude の Bash と違っても、`codex`（`~/.local/bin`）と `openspec` が見つかり、写しの置き場が prepare と同じになるようにする
 - 親は既定（起こした Claude の端末）のまま。`--outlive-parent` は付けない。Claude が終われば Codex も止まり、D5 の後始末が走る
 
-**D3 終わりの待ち方。** Claude は Bash の `run_in_background` で `hc wait <名前> --timeout <段の上限 + 60>` を走らせ、終わりの通知を待つ。`reason: timeout` で戻ったら、もう一度 wait する。結果は D4 のファイルから読み、読んだら `hc rm <名前>` で端末を消す。画面の文字は人が見るためのもので、Claude は結果の判断に使わない。
+**D3 終わりの待ち方。** Claude は Bash の `run_in_background` で `hc wait <名前> --timeout <段の上限 + 60>` を走らせ、終わりの通知を待つ。`reason: timeout` や `reason: message`（他の端末からの連絡）で戻ったら、`result.json` がまだ無いことを確かめて、もう一度 wait する。結果は D4 のファイルから読み、読んだら `hc rm <名前>` で端末を消す。画面の文字は人が見るためのもので、Claude は結果の判断に使わない。
 
 **D4 結果のファイル。** `run` は、標準出力に出すのと同じ 1 行の JSON（成功・`refused`・`codex_failed`）を `<写しの親>/result.json` にも書く。写しの親は `cleanup` で消えるので、結果は片付けまで残り、その後は残らない。保存される `round-<n>.json` / `spec-round-<n>.json` が記録の正であることは変わらない。代わりの案として `--result-file` の引数で場所を渡す形も考えたが、置き場は prepare が決めた写しの親で十分で、引数を増やす理由が無い。
 

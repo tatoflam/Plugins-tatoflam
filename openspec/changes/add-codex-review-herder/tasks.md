@@ -12,7 +12,7 @@
 
 ## 3. 本物での確かめ
 
-- [ ] 3.1 herder の中のこの Claude（t1y）から、herder の端末で Codex の検証を 1 回動かし、`hc ls` にラベルつきの子の端末が出ること、`hc read` で Codex の出力が見えること、`result.json` から結果を読めること、`hc rm` で端末が消えることを確かめる（途中で止めたときの後始末は、本物の枠を使わず 1.3 のテストで確かめる）。対象は tato と決める（例: add-codex-spec-review の仕様の検証を直した後の 2 回目、または notify-cli の次の変更）。実行の前に費用の見込みを tato に示して OK を取る
+- [x] 3.1 herder の中のこの Claude（t1y）から、herder の端末で Codex の検証を 1 回動かし、`hc ls` にラベルつきの子の端末が出ること、`hc read` で Codex の出力が見えること、`result.json` から結果を読めること、`hc rm` で端末が消えることを確かめる（途中で止めたときの後始末は、本物の枠を使わず 1.3 のテストで確かめる）。対象は tato と決める（例: add-codex-spec-review の仕様の検証を直した後の 2 回目、または notify-cli の次の変更）。実行の前に費用の見込みを tato に示して OK を取る
 
 ## Workflow follow-up
 

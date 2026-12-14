@@ -5,11 +5,15 @@ Codex の検証（実装の検証・仕様の検証）の実行を herder の端
 ## ADDED Requirements
 
 ### Requirement: Codex runs in its own herder terminal when herder is available
-Claude が herder の端末の中で動いているとき（`hc` が実行でき、`HC_TERMINAL_ID` が設定されているとき）、Codex の検証の `run` の段は、Claude の端末の子として、herder の別の端末で動かさなければならない（SHALL）。その端末の名前とラベルから、役割（codex-review）、段（code / spec）、変更名、回が分からなければならない（MUST）。名前は herder の決まり（英小文字・数字・`-`・`_` で 32 文字まで）に合わせ、長い変更名は切り詰めてよい。変更名はラベルに完全な形で残さなければならない（MUST）。
+Claude が herder の端末の中で動いているとき（`hc` が実行でき、`HC_TERMINAL_ID` が設定されているとき）、Codex の検証の `run` の段は、Claude の端末の子として、herder の別の端末で動かさなければならない（SHALL）。その端末の名前とラベルから、役割（codex-review）、段（code / spec）、変更名、回が分からなければならない（MUST）。名前は herder の決まり（英小文字・数字・`-`・`_` で 32 文字まで）に合わせ、長い変更名は切り詰めてよい。変更名はラベルに完全な形で残さなければならない（MUST）。親の端末が herdr のアプリの space に属しているときは、子の端末も同じ space に置き、アプリのウィンドウから見えるようにしなければならない（SHALL）。
 
 #### Scenario: Spec review appears in the herder list
 - **WHEN** herder の中の Claude が変更 `add-foo` の仕様の検証の 1 回目を始める
 - **THEN** `hc ls` に Claude の端末を親とする新しい端末が出て、その名前またはラベルから codex-review・spec・`add-foo`・1 回目が読み取れる
+
+#### Scenario: Same herdr space as the parent
+- **WHEN** 親の Claude の端末に `herdr.space` のラベルがある
+- **THEN** Codex の端末にも同じ `herdr.space` と、段と回の分かる `herdr.tab` が付く
 
 #### Scenario: Long change name
 - **WHEN** 変更名が 32 文字を超える

@@ -54,6 +54,7 @@ FAKE_CODEX = textwrap.dedent(
             json.dump({"args": args, "cwd": os.getcwd(), "prompt": prompt, "pid": os.getpid(),
                        "files": sorted(os.listdir("."))}, f)
     print("fake codex is reading files", flush=True)
+    print("\x1b]0;evil-title\x07\x1b[31mred\x1b[0m done", flush=True)
     mode = os.environ.get("FAKE_CODEX_MODE", "valid")
     if mode == "sleep":
         time.sleep(30)
@@ -578,6 +579,21 @@ class Visibility(Base):
         out = json.loads(r.stdout)
         self.assertIn("fake codex is reading files", Path(out["log"]).read_text())
         self.assertEqual(self.result_file(prep), out)
+        self.assertNotIn("\x1b", r.stderr)
+        self.assertIn("red done", r.stderr)
+        self.assertIn("\x1b]0;evil-title", Path(out["log"]).read_text())
+
+    def test_planted_symlink_result_is_replaced_not_followed(self):
+        prep = self.prepared()
+        victim = self.tmp / "victim.txt"
+        victim.write_text("keep me")
+        link = Path(prep["worktree"]).parent / "result.json"
+        link.symlink_to(victim)
+        r = self.raw_run(prep, "--base", prep["base"])
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertEqual(victim.read_text(), "keep me")
+        self.assertFalse(link.is_symlink())
+        self.assertEqual(self.result_file(prep), json.loads(r.stdout))
 
     def test_result_file_on_failure_and_refusal(self):
         prep = self.prepared()
