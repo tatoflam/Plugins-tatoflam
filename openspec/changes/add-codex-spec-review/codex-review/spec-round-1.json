@@ -1,0 +1,122 @@
+{
+  "verdict": "revise",
+  "summary": "The plan leaves conflicting instructions for read-only isolation and finding triage. It also leaves round accounting and human approval unclear, while adding release and rollout steps beyond the proposed review capability.",
+  "files_read": [
+    ".agents/skills/openspec/SKILL.md",
+    "openspec/changes/add-codex-spec-review/proposal.md",
+    "openspec/changes/add-codex-spec-review/design.md",
+    "openspec/changes/add-codex-spec-review/tasks.md",
+    "openspec/changes/add-codex-spec-review/specs/openspec-codex-spec-review/spec.md",
+    "openspec/specs/openspec-codex-review/spec.md",
+    "openspec-review/scripts/codex_review.py",
+    "openspec-review/prompts/spec-review.md",
+    "openspec-review/skills/openspec-codex-spec-review/SKILL.md",
+    "openspec-review/schemas/spec-findings.schema.json"
+  ],
+  "findings": [
+    {
+      "id": "S1",
+      "direction": "missing",
+      "category": "contradiction",
+      "severity": "critical",
+      "artifact": "design",
+      "location": "openspec/changes/add-codex-spec-review/design.md / Risks / Trade-offs",
+      "quote": "- [read-only サンドボックスと権限プロファイルの併用が動かない] → 最初の実行で確かめ、動かなければ `workspace-write` に戻して写しの変更の有無を検証後に確かめる。",
+      "why_link": "仕様の段階で「足りない」と「作りすぎ」の両方を別のモデルに突かせれば、手戻りを減らし、直す範囲を先に人が決められる。",
+      "claim": "The fallback permits writes during review, contradicting the spec's mandatory read-only sandbox. A post-run comparison cannot establish that writes were prevented.",
+      "suggestion": "Specify that review stops with an actionable error if read-only isolation and the permission profile cannot both be applied. Make that failure an acceptance case.",
+      "confidence": "high"
+    },
+    {
+      "id": "S2",
+      "direction": "missing",
+      "category": "contradiction",
+      "severity": "critical",
+      "artifact": "specs",
+      "location": "openspec/changes/add-codex-spec-review/specs/openspec-codex-spec-review/spec.md / Scenario: Finding contradicted by the artifacts",
+      "quote": "- **THEN** Claude は「退ける」とし、成果物の該当箇所を理由として記録する",
+      "why_link": "仕様の段階で「足りない」と「作りすぎ」の両方を別のモデルに突かせれば、手戻りを減らし、直す範囲を先に人が決められる。",
+      "claim": "An over-scope finding with a fabricated quote must be rejected under this scenario and sent to the human under the unconditional scope-routing requirement. Each finding can receive only one disposition.",
+      "suggestion": "Define evidence verification as the first step and specify that the mandatory escalation rule applies to findings that survive it. Add a scenario for an over-scope finding whose quote does not match.",
+      "confidence": "high"
+    },
+    {
+      "id": "S3",
+      "direction": "missing",
+      "category": "ambiguity",
+      "severity": "major",
+      "artifact": "specs",
+      "location": "openspec/changes/add-codex-spec-review/specs/openspec-codex-spec-review/spec.md / Requirement: Scope decisions go to the human",
+      "quote": "人が決めるまで、Claude は成果物を書き換えてはならない（MUST NOT）。",
+      "why_link": "仕様の段階で「足りない」と「作りすぎ」の両方を別のモデルに突かせれば、手戻りを減らし、直す範囲を先に人が決められる。",
+      "claim": "The plan does not say whether showing a proposed edit is enough, whether approval of one finding unlocks other edits, or whether an explicit decision must cover each edit. The current skill says to wait until proposed edits have been shown, which can be read as a weaker gate.",
+      "suggestion": "Specify what human approval must cover and what Claude does with proposed edits that receive no decision, including when a review contains only non-scope fixes.",
+      "confidence": "high"
+    },
+    {
+      "id": "S4",
+      "direction": "missing",
+      "category": "ambiguity",
+      "severity": "major",
+      "artifact": "specs",
+      "location": "openspec/changes/add-codex-spec-review/specs/openspec-codex-spec-review/spec.md / Requirement: Spec review rounds are bounded and counted separately",
+      "quote": "仕様の検証は、既定で変更ごとに 1 回までとしなければならない（SHALL）。上限は明示の指定でだけ上げられる。仕様の検証の回数と失敗は、実装の検証の回数に数えてはならない（MUST NOT）。",
+      "why_link": "一方で、実用上の価値の低い指摘（65 文字以上の名前、600 段の入れ子の YAML）にも直す手間をかけた。",
+      "claim": "The only limit scenario starts with a saved result. After a timeout or malformed answer, the one-round rule can mean either stop immediately or retry round one. The helper currently permits retries under its separate failure cap.",
+      "suggestion": "Define what consumes a round, whether a failed attempt can be retried under the default cap, and when a retry is refused. Add an acceptance scenario starting from a failed first attempt.",
+      "confidence": "high"
+    },
+    {
+      "id": "S5",
+      "direction": "missing",
+      "category": "ambiguity",
+      "severity": "major",
+      "artifact": "specs",
+      "location": "openspec/changes/add-codex-spec-review/specs/openspec-codex-spec-review/spec.md / Scenario: Valid answer is saved",
+      "quote": "- **WHEN** Codex の答えが形に合う",
+      "why_link": "仕様の段階で「足りない」と「作りすぎ」の両方を別のモデルに突かせれば、手戻りを減らし、直す範囲を先に人が決められる。",
+      "claim": "Structural validity leaves the verdict's meaning unspecified. The schema permits a ready verdict alongside critical findings, while the prompt requires revise for any major or critical finding. The plan does not say how the helper handles an inconsistent verdict.",
+      "suggestion": "Put the verdict rule in the requirement and state whether the helper rejects or recomputes an inconsistent verdict. Use a ready answer containing a major finding as the acceptance case.",
+      "confidence": "high"
+    },
+    {
+      "id": "S6",
+      "direction": "missing",
+      "category": "contradiction",
+      "severity": "critical",
+      "artifact": "specs",
+      "location": "openspec/changes/add-codex-spec-review/specs/openspec-codex-spec-review/spec.md / Requirement: Spec review uses the same send and isolation guards as the code review",
+      "quote": "仕様の検証は、実装の検証と同じく、`openspec validate <change> --strict` が通った変更だけを、許可リストにある repo からだけ、使い捨ての写しの中で Codex に渡さなければならない（SHALL）。",
+      "why_link": "仕様の段階で「足りない」と「作りすぎ」の両方を別のモデルに突かせれば、手戻りを減らし、直す範囲を先に人が決められる。",
+      "claim": "The helper validates during prepare, but run accepts a snapshot by directory location and checks the allow-list for the separately supplied repository. The plan assumes the snapshot being sent is the one prepared for that validated change without specifying how run establishes that association.",
+      "suggestion": "Specify that run only accepts a snapshot prepared for the same repository and validated change. Add a refusal scenario for a mismatched snapshot.",
+      "confidence": "high"
+    },
+    {
+      "id": "S7",
+      "direction": "over-scope",
+      "category": "scope-creep",
+      "severity": "major",
+      "artifact": "tasks",
+      "location": "openspec/changes/add-codex-spec-review/tasks.md / Workflow follow-up",
+      "quote": "- commit・push（main に直接）",
+      "why_link": null,
+      "claim": "A direct push to main introduces a release procedure outside the proposed plugin capability. Reviewing plans before apply does not depend on the branch or publication method.",
+      "suggestion": "Remove the direct-to-main instruction from the change's tasks and leave publication to the repository's normal workflow.",
+      "confidence": "high"
+    },
+    {
+      "id": "S8",
+      "direction": "over-scope",
+      "category": "unjustified",
+      "severity": "minor",
+      "artifact": "tasks",
+      "location": "openspec/changes/add-codex-spec-review/tasks.md / Workflow follow-up",
+      "quote": "- 試しの結果を見て、notify-cli など次の変更でも使うかを tato と決める",
+      "why_link": null,
+      "claim": "The Why cites notify-cli as evidence for the current change. Deciding whether to use the plugin on future changes is a separate adoption decision and does not verify this change's behavior.",
+      "suggestion": "Remove the future adoption decision from the task list. Keep the single end-to-end review as the verification task.",
+      "confidence": "high"
+    }
+  ]
+}
