@@ -410,13 +410,18 @@ def build_prompt(change: str, base: str | None, n: int, max_rounds: int, phase: 
     )
 
 
-# terminal control sequences (CSI, OSC, other ESC) and C0 controls except tab and newline
-_CONTROL = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b.?|[\x00-\x08\x0b-\x1f\x7f]")
+# terminal control sequences (CSI, OSC, other ESC), then every control character except tab
+# (C0, DEL and C1 such as U+009B, which some terminals treat as CSI)
+_ESCAPES = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b.?")
+_CONTROLS = re.compile(r"[\x00-\x08\x0a-\x1f\x7f-\x9f]")
 
 
 def _printable(line: bytes) -> bytes:
-    """Codex's output quotes repository content: keep escape sequences off the terminal (the log keeps raw bytes)."""
-    return _CONTROL.sub(b"", line.rstrip(b"\r\n")) + (b"\n" if line.endswith(b"\n") else b"")
+    """Codex's output quotes repository content: keep control sequences off the terminal (the log keeps raw bytes)."""
+    text = line.decode("utf-8", errors="replace")
+    end = "\n" if text.endswith("\n") else ""
+    text = _CONTROLS.sub("", _ESCAPES.sub("", text.rstrip("\r\n")))
+    return (text + end).encode("utf-8")
 
 
 def _tee(src, logf) -> None:

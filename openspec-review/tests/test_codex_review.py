@@ -555,6 +555,14 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class Printable(unittest.TestCase):
+    def test_strips_c0_c1_and_escape_sequences(self):
+        raw = "a\x1b]0;t\x07b\x1b[31mc\u009b31md\u0085e\x7ff\tg\r\n".encode()
+        self.assertEqual(cr._printable(raw), b"abc31mdef\tg\n")
+        self.assertEqual(cr._printable("日本語\n".encode()), "日本語\n".encode())
+        self.assertEqual(cr._printable(b"\xc2\x9b2J bad\xff"), "2J bad\ufffd".encode())
+
+
 class Visibility(Base):
     """Progress on stderr and in the log, result.json, snapshot origin, stop signals."""
 
