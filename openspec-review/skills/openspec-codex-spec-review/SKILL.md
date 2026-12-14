@@ -43,9 +43,28 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/codex_review.py" run "$(git rev-parse --s
 - 成功すると `codex-review/spec-round-<n>.json` に保存され、`verdict`（ready / revise）、重大度ごとの件数、方向ごとの件数（`directions`）が返る
 - 終了コード 3 なら `log` を読んで原因を tato に伝える。失敗は `codex-review/spec-failures.jsonl` に数えられる（実装の検証とは別）
 
+### herder の中で動いているとき（`hc` があり、`HC_TERMINAL_ID` が設定されている）
+
+`run` を herder の子の端末で起こし、`hc ls` で誰が何をしているか見えるようにする。上のコマンドの代わりに:
+
+```bash
+hc run --bg --no-notify --name <名前> --cwd "$(git rev-parse --show-toplevel)" \
+  --label role=codex-review --label phase=spec --label change=<change> --label round=<n> \
+  -- env PATH="$PATH" TMPDIR="$TMPDIR" python3 "${CLAUDE_PLUGIN_ROOT}/scripts/codex_review.py" run \
+  "$(git rev-parse --show-toplevel)" <change> --worktree <worktree> --phase spec
+```
+
+- `<名前>` は `cx-s<n>-<change>` を 32 文字で切ったもの（`a-z 0-9 - _` 以外は `-` に）。`<n>` は prepare が返した `round`
+- `PATH` と `TMPDIR` を渡すのは、端末の環境が違っても `codex` が見つかり、写しの置き場が prepare と同じになるようにするため
+- 終わりは Bash の `run_in_background` で `hc wait <名前> --timeout 660` を走らせて待つ。`reason: timeout` で戻ったら待ち直す
+- 結果は画面ではなく `<worktree の親>/result.json`（標準出力と同じ 1 行の JSON）から読む。読んだら `hc rm <名前>` で端末を消す
+- tato は `hc read <名前>` / `hc attach <名前>` で Codex の進み具合を見られる
+- `hc run` が名前の重なりで失敗したら、名前を変えずに tato に伝えて止まる
+- herder が無いときは上のコマンドを `run_in_background` で走らせる（Codex の出力は標準エラーとログに出る。結果は標準出力の最後の 1 行か `result.json`）
+
 ## 4. 指摘を確かめて仕分ける
 
-各指摘について、まず `quote` が `location` の成果物に本当にあるか、`why_link` が proposal の Why にあるかを確かめる。そのうえで:
+各指摘について、まず `quote` が `location` の成果物に本当にあるか、`why_link` が proposal の Why にあるかを確かめる。合わないものは、方向にかかわらず（`over-scope` でも）「退ける」にする。確かめに残った指摘を次のように分ける:
 
 | 仕分け | どんなとき |
 |---|---|
@@ -53,7 +72,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/codex_review.py" run "$(git rev-parse --s
 | **反映する案** | 範囲を変えない直し（曖昧な言葉の定義、成果物どうしの食い違いの解消、確かめ方の無いタスクに確かめ方を足す） |
 | **退ける** | 引用や Why が成果物と合わない、既に書いてある、指摘が誤り。根拠の箇所を書く |
 
-「反映する案」も、tato に示すまでは成果物を書き換えない。
+「反映する案」も、tato が**指摘ごとに**決めるまでは成果物を書き換えない。案を示しただけでは決まったことにならない。決まらなかった指摘の箇所は直さない。
 
 ## 5. 記録して人に示す
 
@@ -81,10 +100,13 @@ Codex の要約: <summary を 1〜2 行>
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/codex_review.py" cleanup --worktree <worktree>
 ```
 
+herder で起こした端末が残っていれば `hc rm <名前>` で消す（`result.json` は写しと一緒に消える）。
+
 ## やらないこと
 
 - Codex に計画を書き換えさせない。Claude も、人が決めるまで書き換えない
 - 範囲の判断（足す・消す）を Claude や Codex が決めない
+- `verdict` は Codex の答えではなく、ヘルパーが指摘から計算し直した値を使う（`codex_verdict` があれば Codex の判定と食い違っている）
 - 許可リストを自分で広げない。`--sandbox danger-full-access` を使わない
 - 対象の repo の `.claude/` や、OpenSpec が生成した `openspec-*` スキルを書き換えない
 - 2 回目以降を tato の指示なしに回さない

@@ -6,10 +6,12 @@ Run: python3 -m unittest discover -s openspec-review/tests
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -49,8 +51,9 @@ FAKE_CODEX = textwrap.dedent(
     log = os.environ.get("FAKE_CODEX_RECORD")
     if log:
         with open(log, "w") as f:
-            json.dump({"args": args, "cwd": os.getcwd(), "prompt": prompt,
+            json.dump({"args": args, "cwd": os.getcwd(), "prompt": prompt, "pid": os.getpid(),
                        "files": sorted(os.listdir("."))}, f)
+    print("fake codex is reading files", flush=True)
     mode = os.environ.get("FAKE_CODEX_MODE", "valid")
     if mode == "sleep":
         time.sleep(30)
@@ -549,3 +552,99 @@ class SpecSchema(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Visibility(Base):
+    """Progress on stderr and in the log, result.json, snapshot origin, stop signals."""
+
+    def raw_run(self, prep, *extra, **env):
+        args = [sys.executable, str(SCRIPT), "run", str(self.repo), "add-thing", "--worktree", prep["worktree"], *extra]
+        return subprocess.run(args, env={**self.env, **env}, capture_output=True, text=True, check=False)  # noqa: S603
+
+    def prepared(self):
+        code, prep = self.prepare()
+        self.assertEqual(code, 0, prep)
+        return prep
+
+    def result_file(self, prep):
+        return json.loads((Path(prep["worktree"]).parent / "result.json").read_text())
+
+    def test_progress_on_stderr_and_log_last_stdout_line_is_json(self):
+        prep = self.prepared()
+        r = self.raw_run(prep, "--base", prep["base"])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("fake codex is reading files", r.stderr)
+        self.assertEqual(len(r.stdout.strip().splitlines()), 1)
+        out = json.loads(r.stdout)
+        self.assertIn("fake codex is reading files", Path(out["log"]).read_text())
+        self.assertEqual(self.result_file(prep), out)
+
+    def test_result_file_on_failure_and_refusal(self):
+        prep = self.prepared()
+        r = self.raw_run(prep, "--base", prep["base"], FAKE_CODEX_MODE="bad")
+        self.assertEqual(r.returncode, 3)
+        self.assertEqual(self.result_file(prep), json.loads(r.stdout))
+        self.assertEqual(self.result_file(prep)["error"], "codex_failed")
+        r = self.raw_run(prep, "--phase", "spec")
+        self.assertEqual(r.returncode, 2)
+        self.assertEqual(self.result_file(prep)["error"], "refused")
+
+    def test_result_file_removed_by_cleanup(self):
+        prep = self.prepared()
+        self.raw_run(prep, "--base", prep["base"])
+        parent = Path(prep["worktree"]).parent
+        self.assertTrue((parent / "result.json").is_file())
+        self.cli("cleanup", "--worktree", prep["worktree"])
+        self.assertFalse(parent.exists())
+
+    def test_snapshot_for_another_phase_or_round_refused(self):
+        prep = self.prepared()
+        r = self.raw_run(prep, "--phase", "spec")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("prepare した写しではありません", json.loads(r.stdout)["message"])
+        origin = Path(prep["worktree"]).parent / "origin.json"
+        o = json.loads(origin.read_text())
+        self.assertEqual(o, {"repo": str(self.repo.resolve()), "change": "add-thing", "phase": "code", "round": 1})
+        origin.write_text(json.dumps({**o, "round": 2}))
+        r = self.raw_run(prep, "--base", prep["base"])
+        self.assertEqual(r.returncode, 2)
+        self.assertFalse((self.tmp / "codex-call.json").exists())
+        origin.unlink()
+        r = self.raw_run(prep, "--base", prep["base"])
+        self.assertEqual(r.returncode, 2)
+
+    def test_sigterm_kills_codex_and_counts_failure(self):
+        prep = self.prepared()
+        args = [sys.executable, str(SCRIPT), "run", str(self.repo), "add-thing", "--worktree", prep["worktree"],
+                "--base", prep["base"]]
+        proc = subprocess.Popen(  # noqa: S603
+            args, env={**self.env, "FAKE_CODEX_MODE": "sleep"}, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+        )
+        record = self.tmp / "codex-call.json"
+        deadline = time.monotonic() + 15
+        while not record.exists() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        time.sleep(0.3)
+        pid = json.loads(record.read_text())["pid"]
+        proc.send_signal(signal.SIGTERM)
+        stdout, _ = proc.communicate(timeout=15)
+        self.assertEqual(proc.returncode, 3)
+        out = json.loads(stdout.strip().splitlines()[-1])
+        self.assertIn("止められた", out["message"])
+        self.assertEqual(self.result_file(prep), out)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+        fails = self.repo / "openspec/changes/add-thing/codex-review/failures.jsonl"
+        self.assertEqual(len(fails.read_text().splitlines()), 1)
+
+    def test_spec_verdict_recomputed_from_findings(self):
+        code, prep = self.cli("prepare", str(self.repo), "add-thing", "--phase", "spec")
+        self.assertEqual(code, 0, prep)
+        self.worktrees.append(prep["worktree"])
+        lying = {**SPEC_VALID, "verdict": "ready"}
+        r = self.raw_run(prep, "--phase", "spec", FAKE_CODEX_ANSWER=json.dumps(lying))
+        self.assertEqual(r.returncode, 0, r.stdout)
+        out = json.loads(r.stdout)
+        self.assertEqual(out["verdict"], "revise")
+        self.assertEqual(out["codex_verdict"], "ready")
+        self.assertEqual(json.loads(Path(out["saved"]).read_text())["verdict"], "ready")

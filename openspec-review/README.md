@@ -36,6 +36,21 @@ apply が終わったら、次を呼びます:
 
 または「Codex で検証して」と頼みます。この段は任意で、archive の動きは変わりません。対象の repo の `.claude/` も書き換えません。
 
+## herder で見る
+
+Claude が herder（`hc`）の端末の中で動いていると、スキルは Codex の `run` を Claude の子の端末として起こします。`hc ls` にはたとえば次のように出ます:
+
+```
+t1y   openspec-codex-review        claude-code   Plugins-tatoflam / 1
+t3a   cx-s2-add-codex-spec-review  python3       （親 t1y、labels: role=codex-review phase=spec change=add-codex-spec-review round=2）
+```
+
+- `hc read cx-s2-add-codex-spec-review` か `hc attach …` で、Codex の出力をその場で見られます（`run` は Codex の出力を標準エラーとログの両方に書きます）
+- 結果は写しの横の `result.json` に書かれ、Claude はそこから読みます。読んだら端末は `hc rm` で消します
+- 端末を `hc kill` で止める、または親の Claude が終わると、`run` は Codex を止め、その回の失敗として数えます
+- 端末の環境が違っても `codex` が見つかり、写しの置き場が prepare と同じになるよう、`PATH` と `TMPDIR` を渡して起こします
+- herder が無いときは、今までどおり Claude の裏で動きます
+
 ## 準備（初回だけ）
 
 0. プラグインを入れる: `/plugin install openspec-review --marketplace tatoflam/Plugins-tatoflam`
@@ -64,7 +79,8 @@ codex exec --sandbox workspace-write --ephemeral --output-schema schemas/finding
   - 足したいものは `~/.config/openspec-review/deny-read.txt` に 1 行 1 つ書きます
 - 禁じていない場所は読めるので、プロンプトでもスナップショットの外を読むことを禁じています
 - ネットワークが切れているので、テストに要る依存は、Claude が先にスナップショットの中に入れます
-- まだ確かめていないこと: `codex exec` の中で `--sandbox workspace-write` とこのプロファイルを一緒に指定して動くか（最初の本番の実行で確かめます）
+- `--sandbox workspace-write`（実装の検証）と `--sandbox read-only`（仕様の検証）のどちらも、このプロファイルと一緒に指定して動くことを codex 0.175.0 で確かめました
+- `run` は、prepare がその repo・変更・段・回のために作った写し（写しの横の `origin.json` で照らす）しか受け付けません
 
 ## 送信先の許可リスト
 

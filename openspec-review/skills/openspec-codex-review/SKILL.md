@@ -48,7 +48,26 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/codex_review.py" run "$(git rev-parse --s
 - `--timeout`（既定 900 秒）、`--codex-arg`（`codex exec` に足す引数。繰り返し可）で調整できる
 - Bash の timeout は 15 分を超えるので `run_in_background` で走らせ、終わりの通知を待つ
 - 成功すると `openspec/changes/<change>/codex-review/round-<n>.json` に答えが保存され、`verdict` と重大度ごとの件数が返る
-- 終了コード 3 なら `log` を読み、原因（ログイン切れ・上限・答えの形の崩れ）を tato に伝える。失敗は `codex-review/failures.jsonl` に数えられ、同じ回の失敗が 2 回になると prepare が止まる。やり直すのは原因に手を打てたときだけ
+- 終了コード 3 なら `log` を読み、原因（ログイン切れ・上限・答えの形の崩れ・外から止められた）を tato に伝える。失敗は `codex-review/failures.jsonl` に数えられ、同じ回の失敗が 2 回になると prepare が止まる。やり直すのは原因に手を打てたときだけ
+
+### herder の中で動いているとき（`hc` があり、`HC_TERMINAL_ID` が設定されている）
+
+`run` を herder の子の端末で起こし、`hc ls` で誰が何をしているか見えるようにする。上のコマンドの代わりに:
+
+```bash
+hc run --bg --no-notify --name <名前> --cwd "$(git rev-parse --show-toplevel)" \
+  --label role=codex-review --label phase=code --label change=<change> --label round=<n> \
+  -- env PATH="$PATH" TMPDIR="$TMPDIR" python3 "${CLAUDE_PLUGIN_ROOT}/scripts/codex_review.py" run \
+  "$(git rev-parse --show-toplevel)" <change> --worktree <worktree> --base <base>
+```
+
+- `<名前>` は `cx-c<n>-<change>` を 32 文字で切ったもの（`a-z 0-9 - _` 以外は `-` に）。`<n>` は prepare が返した `round`
+- `PATH` と `TMPDIR` を渡すのは、端末の環境が違っても `codex` が見つかり、写しの置き場が prepare と同じになるようにするため
+- 終わりは Bash の `run_in_background` で `hc wait <名前> --timeout 960` を走らせて待つ。`reason: timeout` で戻ったら待ち直す
+- 結果は画面ではなく `<worktree の親>/result.json`（標準出力と同じ 1 行の JSON）から読む。読んだら `hc rm <名前>` で端末を消す
+- tato は `hc read <名前>` / `hc attach <名前>` で Codex の進み具合を見られる
+- `hc run` が名前の重なりで失敗したら、名前を変えずに tato に伝えて止まる
+- herder が無いときは上のコマンドを `run_in_background` で走らせる（Codex の出力は標準エラーとログに出る。結果は標準出力の最後の 1 行か `result.json`）
 
 ## 5. 指摘を 1 件ずつ処置する
 
@@ -77,6 +96,8 @@ confidence が low の指摘も、まず再現を試す。再現できなけれ�
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/codex_review.py" cleanup --worktree <worktree>
 ```
+
+herder で起こした端末が残っていれば `hc rm <名前>` で消す（`result.json` は写しと一緒に消える）。
 
 ## codex-review.md の雛形
 

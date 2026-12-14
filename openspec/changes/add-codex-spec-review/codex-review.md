@@ -18,3 +18,16 @@ Codex の要約: read-only での隔離と指摘の仕分けに食い違う指�
 | S8 | over-scope | minor | unjustified | tasks.md / Workflow follow-up | 次の変更でも使うかの判断は、この変更の検証ではない | なし | 人が決める（推奨: 退ける） | 同じく参考の箇条で、追跡されるタスクではない。archive の前に決めておきたい事柄なので残したい |
 
 人が決めること: 4（S5・S6・S7・S8）。反映する案: 4（S1〜S4、範囲は変えない）。退ける: 0。
+
+### tato の決定（2026-12-14）
+
+| ID | 決定 | 反映 |
+|---|---|---|
+| S1 | 直す | design の Risks から `workspace-write` への逃げ道を消し、「動かなければ失敗として止まる」に |
+| S2 | 直す | spec: 引用と `why_link` を先に確かめ、合わないものは方向にかかわらず退ける。シナリオ「Over-scope finding with a fabricated quote」 |
+| S3 | 直す | spec・SKILL: 指摘ごとに人が決めるまで書き換えない。シナリオ「Proposed fix without a decision」 |
+| S4 | 直す | spec: 保存された答えだけが回を使い、同じ回の失敗 2 回で止まる。シナリオ「Retry after a failed first attempt」 |
+| S5 | 足す | spec の要件と D10: ヘルパーが指摘から verdict を計算し直し、食い違えば `codex_verdict` を返す。テスト追加 |
+| S6 | 足す | spec の要件と D11: prepare が `origin.json` を書き、run が repo・変更・段・回を照らす（実装の検証にも効く）。テスト追加 |
+| S7 | 退ける | 追跡されない参考の箇条で、この repo の進め方として tato が決めたもの |
+| S8 | 退ける | 同じく参考の箇条。archive の前に決める事柄として残す |

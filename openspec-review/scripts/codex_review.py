@@ -11,7 +11,10 @@
         Run `codex exec` inside WT with the adversarial prompt and the findings
         schema, check the answer, and save it to
         <repo>/openspec/changes/<change>/codex-review/round-<n>.json.
-        Prints JSON: {"round", "verdict", "counts", "saved", "log"}.
+        Prints JSON: {"round", "verdict", "counts", "saved", "log"}. Codex's own output
+        goes to stderr and to the log, so a terminal running `run` shows progress.
+        The same JSON (also on refusal or failure) is written to <WT>/../result.json.
+        A run stopped by SIGTERM/SIGHUP/SIGINT kills Codex and counts as a failure.
 
     --phase spec reviews the plan (proposal/specs/design/tasks) before apply: Codex
     runs read-only, the answer follows spec-findings.schema.json and is saved to
@@ -37,6 +40,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 PLUGIN = Path(__file__).resolve().parent.parent
@@ -78,6 +82,10 @@ codex CLI が見つかりません。インストールとログインをして�
 
 class Refused(Exception):
     """A precondition failed; nothing was sent to Codex."""
+
+
+class Stopped(Exception):
+    """`run` received a termination signal."""
 
 
 class CodexFailed(Exception):
@@ -402,6 +410,33 @@ def build_prompt(change: str, base: str | None, n: int, max_rounds: int, phase: 
     )
 
 
+def _tee(src, logf) -> None:
+    """Copy Codex's output line by line to the log and to stderr (the terminal)."""
+    for line in iter(src.readline, b""):
+        logf.write(line)
+        logf.flush()
+        try:
+            sys.stderr.buffer.write(line)
+            sys.stderr.flush()
+        except (OSError, ValueError):
+            pass
+
+
+def _kill(proc: subprocess.Popen) -> None:
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    proc.wait()
+
+
+def _raise_stopped(signum, frame):  # noqa: ARG001
+    raise Stopped(signum)
+
+
+STOP_SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+
+
 def run_codex(
     wt: Path, prompt: str, timeout: int, extra: list[str], perms: list[str], phase: Phase = PHASES["code"]
 ) -> tuple[str, Path]:
@@ -419,14 +454,26 @@ def run_codex(
     ]
     with log.open("wb") as logf:
         proc = subprocess.Popen(  # noqa: S603 — cmd は固定の引数リスト
-            cmd, cwd=wt, stdin=subprocess.PIPE, stdout=logf, stderr=subprocess.STDOUT, start_new_session=True
+            cmd, cwd=wt, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            start_new_session=True,
         )
+        pump = threading.Thread(target=_tee, args=(proc.stdout, logf), daemon=True)
+        pump.start()
         try:
-            proc.communicate(prompt.encode(), timeout=timeout)
+            try:
+                proc.stdin.write(prompt.encode())
+                proc.stdin.close()
+            except BrokenPipeError:
+                pass
+            proc.wait(timeout=timeout)
         except subprocess.TimeoutExpired as e:
-            os.killpg(proc.pid, signal.SIGKILL)
-            proc.wait()
+            _kill(proc)
             raise CodexFailed(f"Codex が {timeout} 秒の上限を超えたので止めました（ログ: {log}）") from e
+        except Stopped as e:
+            _kill(proc)
+            raise CodexFailed(f"run が外から止められたので Codex を止めました（ログ: {log}）") from e
+        finally:
+            pump.join(timeout=5)
     if proc.returncode != 0:
         raise CodexFailed(f"codex exec が終了コード {proc.returncode} で終わりました（ログ: {log}）")
     if not out.is_file():
@@ -440,6 +487,24 @@ def run_codex(
 def _phase(a: argparse.Namespace) -> tuple[Phase, int]:
     phase = PHASES[a.phase]
     return phase, a.max_rounds if a.max_rounds is not None else phase.max_rounds
+
+
+ORIGIN_FILE = "origin.json"
+RESULT_FILE = "result.json"
+
+
+def check_origin(wt: Path, root: Path, change: str, phase: Phase, n: int) -> None:
+    """The snapshot must have been prepared for this repo, change, phase and round."""
+    want = {"repo": str(root), "change": change, "phase": phase.name, "round": n}
+    try:
+        got = json.loads((wt.parent / ORIGIN_FILE).read_text())
+    except (OSError, ValueError):
+        got = None
+    if got != want:
+        raise Refused(
+            f"{wt} は {change} の{phase.name}の {n} 回目のために prepare した写しではありません"
+            f"（写しの記録: {got}）。prepare からやり直してください"
+        )
 
 
 def cmd_prepare(a: argparse.Namespace) -> dict:
@@ -456,6 +521,8 @@ def cmd_prepare(a: argparse.Namespace) -> dict:
     else:
         base = None
         wt = snapshot(root, a.change, n, None, tag="s")
+    origin = {"repo": str(root), "change": a.change, "phase": phase.name, "round": n}
+    (wt.parent / ORIGIN_FILE).write_text(json.dumps(origin, ensure_ascii=False) + "\n")
     return {"phase": phase.name, "worktree": str(wt), "round": n, "base": base, "change_dir": str(cdir)}
 
 
@@ -471,10 +538,16 @@ def cmd_run(a: argparse.Namespace) -> dict:
     check_codex()
     check_allowed(root)
     n = next_round(cdir, max_rounds, phase)
+    check_origin(wt, root, a.change, phase, n)
     timeout = a.timeout if a.timeout is not None else phase.timeout
     try:
         prompt = build_prompt(a.change, a.base if phase.needs_diff else None, n, max_rounds, phase)
-        text, log = run_codex(wt, prompt, timeout, a.codex_arg or [], permission_args(root, wt, phase.extends), phase)
+        old = {sig: signal.signal(sig, _raise_stopped) for sig in STOP_SIGNALS}
+        try:
+            text, log = run_codex(wt, prompt, timeout, a.codex_arg or [], permission_args(root, wt, phase.extends), phase)
+        finally:
+            for sig, handler in old.items():
+                signal.signal(sig, handler)
         data = parse_answer(text, phase)
     except CodexFailed as e:
         record_failure(cdir, n, str(e), phase)
@@ -487,6 +560,10 @@ def cmd_run(a: argparse.Namespace) -> dict:
     result = {"phase": phase.name, "round": n, "verdict": data["verdict"], "counts": counts,
               "saved": str(saved), "log": str(log)}
     if phase.name == "spec":
+        verdict = "revise" if counts["critical"] or counts["major"] else "ready"
+        if verdict != data["verdict"]:
+            result["verdict"] = verdict
+            result["codex_verdict"] = data["verdict"]
         result["directions"] = {d: sum(f["direction"] == d for f in data["findings"]) for d in ("missing", "over-scope")}
     return result
 
@@ -519,14 +596,23 @@ def main(argv: list[str] | None = None) -> int:
     a = p.parse_args(argv)
     try:
         result = {"prepare": cmd_prepare, "run": cmd_run, "cleanup": cmd_cleanup}[a.cmd](a)
+        code = 0
     except Refused as e:
-        print(json.dumps({"error": "refused", "message": str(e)}, ensure_ascii=False))
-        return 2
+        result, code = {"error": "refused", "message": str(e)}, 2
     except CodexFailed as e:
-        print(json.dumps({"error": "codex_failed", "message": str(e)}, ensure_ascii=False))
-        return 3
-    print(json.dumps(result, ensure_ascii=False))
-    return 0
+        result, code = {"error": "codex_failed", "message": str(e)}, 3
+    line = json.dumps(result, ensure_ascii=False)
+    if a.cmd == "run":
+        write_result(Path(a.worktree), line)
+    print(line)
+    return code
+
+
+def write_result(wt: Path, line: str) -> None:
+    """Also leave the run's JSON beside the snapshot, for a caller that ran it in another terminal."""
+    wt = wt.resolve()
+    if WT_ROOT.resolve() in wt.parents and wt.parent.is_dir():
+        (wt.parent / RESULT_FILE).write_text(line + "\n")
 
 
 if __name__ == "__main__":
