@@ -46,6 +46,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/codex_review.py" run "$(git rev-parse --s
 ```
 
 - `--timeout`（既定 900 秒）、`--codex-arg`（`codex exec` に足す引数。繰り返し可）で調整できる
+- prepare で `--max-rounds` を付けたときは、run にも同じ値を付ける（run も回の上限を確かめるため）
 - Bash の timeout は 15 分を超えるので `run_in_background` で走らせ、終わりの通知を待つ
 - 成功すると `openspec/changes/<change>/codex-review/round-<n>.json` に答えが保存され、`verdict` と重大度ごとの件数が返る
 - 終了コード 3 なら `log` を読み、原因（ログイン切れ・上限・答えの形の崩れ・外から止められた）を tato に伝える。失敗は `codex-review/failures.jsonl` に数えられ、同じ回の失敗が 2 回になると prepare が止まる。やり直すのは原因に手を打てたときだけ

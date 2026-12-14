@@ -47,3 +47,13 @@ Codex の要約: 1 回目の 6 件の決定はすべて計画に反映されて�
 | S13 | over-scope | minor | scope-creep | tasks.md 5.4 | 2 回目の仕様の検証のタスクが herder の端末と別の変更のタスクに依存している | なし | 人が決める（推奨: 直す） | 実在。5.4 は記録の確認だけを条件にし、端末の選び方は任意にして、herder の条件は add-codex-review-herder 側に置く |
 
 人が決めること: 2（S12・S13）。反映する案: 3（S9〜S11、範囲は変えない。S3 の決定により、直すのは tato の可否の後）。退ける: 0。
+
+### tato の決定（2026-12-14）: S9〜S13 すべて推奨どおり直す
+
+| ID | 反映 |
+|---|---|
+| S9 | spec・SKILL: `why_link` が null でなければ Why にあるかを確かめ、null だけでは退けない。シナリオ「Over-scope finding with an exact quote and no Why link」 |
+| S10 | SKILL: 反映する案も 1 件ずつ示して可否をもらう。シナリオ「Review with only proposed fixes」 |
+| S11 | design D5・両 SKILL: `--max-rounds` は prepare と run の両方に付ける |
+| S12 | design D6: 結びつかない要件は提案しない。over-scope は計画にあって引用できるものだけ |
+| S13 | tasks 5.4: 端末の選び方は任意。herder の条件は add-codex-review-herder 側 |

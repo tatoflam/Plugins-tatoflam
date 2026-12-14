@@ -19,8 +19,8 @@
 - **D2 写しは実装の検証と同じ作り方（単独の clone + 作業中の差分 + 追跡外のファイル）。差分が空でも止めない。** 仕様の検証は commit 前の計画を見るのが普通で、base との差分は要らない。既存の spec とコードを参照として読めるよう、repo 全体の写しを渡す。
 - **D3 Codex は `--sandbox read-only` で動かし、読み取り禁止のプロファイルは同じものを使う。** 依存の導入も要らない。`--sandbox read-only` と `default_permissions` の併用は、実装の検証での `workspace-write` との併用（0.175.0 で動作）と同じ仕組みだが、4.1 で動くことを確かめた。プロファイルの `extends` は `:read-only` にする。
 - **D4 答えの形は `spec-findings.schema.json` を別に持つ。** 実装の検証の形（`repro`・`commands_run` が必須）とは中身が違うため。各指摘: `id`、`direction`（missing / over-scope）、`category`（missing-scenario / ambiguity / contradiction / untestable / unjustified / scope-creep / other）、`severity`（critical / major / minor）、`artifact`（proposal / specs / design / tasks）、`location`（ファイルと見出し）、`quote`（成果物からの引用、空でない）、`why_link`（対応する Why の文、無ければ `null`）、`claim`、`suggestion`、`confidence`。最上位は `verdict`（`ready` / `revise`）、`summary`、`files_read`。
-- **D5 回数は `codex-review/spec-round-<n>.json` で数え、失敗は `spec-failures.jsonl` に分ける。** 実装の検証の `round-*.json` の数え方に触らない。既定の上限は 1、`--max-rounds` で上げられる。
-- **D6 プロンプトは「足りない」と「作りすぎ」を同じ重みで探させる。** 敵対的なレビュアーは要件を足す方向に偏るため、次を明記する: 新しい要件を提案するときは Why のどの文に結びつくかを書く。結びつかないなら `over-scope` 側の指摘として扱い、`missing` にしない。事業上の価値は判断せず、Why との対応だけを見る。
+- **D5 回数は `codex-review/spec-round-<n>.json` で数え、失敗は `spec-failures.jsonl` に分ける。** 実装の検証の `round-*.json` の数え方に触らない。既定の上限は 1、`--max-rounds` で上げられる。prepare と run はそれぞれ上限を確かめるので、上げるときは両方に同じ値を付ける（SKILL の両方の書き方に入れる）。
+- **D6 プロンプトは「足りない」と「作りすぎ」を同じ重みで探させる。** 敵対的なレビュアーは要件を足す方向に偏るため、次を明記する: 新しい要件を提案するときは Why のどの文に結びつくかを書く。結びつかない要件は提案しない（`missing` にしない）。`over-scope` は、計画に既に書かれていて引用できるものだけに使う。事業上の価値は判断せず、Why との対応だけを見る。
 - **D7 Claude の仕分けと記録。** まず引用と `why_link` が成果物と合うかを確かめ、合わないものは方向にかかわらず退ける。残ったものを 3 つに分け、`over-scope` と要件を足す `missing` は必ず「人が決める」。成果物を直すのは、人が指摘ごとに決めた後だけ（案を示しただけでは直さない）。`codex-review.md` に `## Spec review` の節を作り、実装の検証の節と並べる。人が決めた後の成果物の直しは `openspec-update-change` の流れで行う。
 - **D8 スキルは別に `openspec-codex-spec-review` を足す。** 実装の検証のスキルと手順（依存の導入・再現・回帰テスト）が大きく違うため、1 つのスキルに分岐を詰め込まない。
 - **D9 時間の上限の既定は `run --phase spec` で 600 秒。** 動かさないので実装の検証（900 秒）より短くてよい。

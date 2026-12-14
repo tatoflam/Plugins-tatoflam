@@ -52,7 +52,7 @@ Codex の答えは決まった形でなければならない（SHALL）。各指
 - **THEN** 形に合わない答えとして扱う
 
 ### Requirement: Scope decisions go to the human
-Claude は各指摘について、まず引用が示された成果物の場所にあるか、`why_link` が proposal の Why にあるかを確かめなければならない（SHALL）。合わない指摘は、方向にかかわらず「退ける」とし、理由を記録する。確かめに残った指摘を「反映する案」「退ける」「人が決める」のどれかに分け、理由とともに記録しなければならない（SHALL）。確かめに残った `over-scope` の指摘と、要件を足す `missing` の指摘は「人が決める」にしなければならない（MUST）。Claude は、人が指摘ごとに決めるまで成果物を書き換えてはならず（MUST NOT）、案を示しただけでは決まったことにならない。人が決めなかった指摘に当たる箇所は直さない。
+Claude は各指摘について、まず引用が示された成果物の場所にあるか、`why_link` が null でなければその文が proposal の Why にあるかを確かめなければならない（SHALL）。`why_link` が null なのは「Why に結びつく文が無い」という主張なので、それだけで退けてはならない（MUST NOT）。合わない指摘は、方向にかかわらず「退ける」とし、理由を記録する。確かめに残った指摘を「反映する案」「退ける」「人が決める」のどれかに分け、理由とともに記録しなければならない（SHALL）。確かめに残った `over-scope` の指摘と、要件を足す `missing` の指摘は「人が決める」にしなければならない（MUST）。Claude は、人が指摘ごとに決めるまで成果物を書き換えてはならず（MUST NOT）、案を示しただけでは決まったことにならない。人が決めなかった指摘に当たる箇所は直さない。
 
 #### Scenario: Over-scope finding
 - **WHEN** Codex が「この要件は Why に結びつかない」と指摘する
@@ -70,9 +70,17 @@ Claude は各指摘について、まず引用が示された成果物の場所�
 - **WHEN** `over-scope` の指摘の引用が成果物のどこにも無い
 - **THEN** Claude は人に上げずに「退ける」とし、引用が見つからないことを理由として記録する
 
+#### Scenario: Over-scope finding with an exact quote and no Why link
+- **WHEN** `over-scope` の指摘の引用は成果物に実在し、`why_link` が null である
+- **THEN** Claude はそれを退けず、「人が決める」に分けて示す
+
 #### Scenario: Proposed fix without a decision
 - **WHEN** Claude が「反映する案」を示したが、人がその指摘について決めていない
 - **THEN** Claude はその箇所を書き換えない
+
+#### Scenario: Review with only proposed fixes
+- **WHEN** 検証の指摘がすべて「反映する案」か「退ける」である
+- **THEN** Claude は「反映する案」を 1 件ずつ人に示して可否をもらい、可となったものだけを直す
 
 ### Requirement: Spec review rounds are bounded and counted separately
 仕様の検証は、既定で変更ごとに 1 回までとしなければならない（SHALL）。上限は明示の指定でだけ上げられる。回を使うのは、形に合って保存された答えだけとする。失敗した実行（時間切れ・形の崩れ・止められた実行）は回を使わず、同じ回としてやり直せるが、同じ回の失敗が 2 回になったらそれ以上やり直してはならない（MUST NOT）。仕様の検証の回数と失敗は、実装の検証の回数に数えてはならない（MUST NOT）。

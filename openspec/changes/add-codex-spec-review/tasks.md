@@ -24,7 +24,11 @@
 - [x] 5.1 S1〜S4: spec（引用の確かめが先・承認は指摘ごと・失敗は回を使わない）と design（read-only の逃げ道を消す）を直し、SKILL の「示すまで」を「指摘ごとに決めるまで」にそろえる。確かめ方: `openspec validate --strict` が通り、SKILL と spec の言い方が食い違わない
 - [x] 5.2 S5: 仕様の検証の判定を指摘から計算し直し、食い違えば `codex_verdict` を返す（D10）。確かめ方: major を含む `ready` の答えで、返る判定が `revise` になり `codex_verdict` が `ready` になるテスト
 - [x] 5.3 S6: `prepare` が `origin.json` を書き、`run` が repo・変更・段・回を照らす（D11）。確かめ方: 別の変更・別の段の写しを渡すと終了コード 2 で止まり、Codex が呼ばれないテスト。既存のテストがすべて通る
-- [x] 5.4 直した計画に 2 回目の仕様の検証をかける（`--max-rounds 2`、tato の指示による）。add-codex-review-herder の task 3.1 として herder の端末で動かす。確かめ方: `spec-round-2.json` が保存され、`codex-review.md` に `## Spec review 2` が記録される
+- [x] 5.4 直した計画に 2 回目の仕様の検証をかける（`--max-rounds 2`、tato の指示による）。端末の選び方は任意（今回は herder の端末で動かし、add-codex-review-herder の task 3.1 も兼ねた）。確かめ方: `spec-round-2.json` が保存され、`codex-review.md` に `## Spec review 2` が記録される
+
+## 6. 仕様の検証 2 回目の指摘の反映（tato の決定: S9〜S13 すべて推奨どおり直す）
+
+- [x] 6.1 S9〜S13: spec（`why_link` が null の扱い、反映する案だけの検証でも可否をもらう）、design（D5 の上限は prepare と run の両方、D6 の over-scope は引用できるものだけ）、tasks（5.4 の端末は任意）、SKILL（両スキルの run に `--max-rounds`、反映する案の可否をもらう段）を直す。確かめ方: `openspec validate --strict` が通り、SKILL と spec が食い違わない
 
 ## Workflow follow-up
 

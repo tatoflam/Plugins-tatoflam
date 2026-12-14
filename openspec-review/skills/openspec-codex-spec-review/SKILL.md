@@ -25,7 +25,7 @@ Codex は材料を出す役で、**範囲を決めるのは人**。Claude は指
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/codex_review.py" prepare "$(git rev-parse --show-toplevel)" <change> --phase spec
 ```
 
-止まる条件は実装の検証と同じ（codex が無い・`openspec validate --strict` が通らない・`origin` が許可リストに無い）。加えて、仕様の検証は**変更ごとに 1 回まで**（`spec-round-1.json` があれば止まる）。止まったら `message` をそのまま tato に伝えて終わる。上限は tato が言ったときだけ `--max-rounds` で上げる。
+止まる条件は実装の検証と同じ（codex が無い・`openspec validate --strict` が通らない・`origin` が許可リストに無い）。加えて、仕様の検証は**変更ごとに 1 回まで**（`spec-round-1.json` があれば止まる）。止まったら `message` をそのまま tato に伝えて終わる。上限は tato が言ったときだけ `--max-rounds` で上げる。上げるときは prepare と run の**両方**に同じ `--max-rounds` を付ける（run も回の上限を確かめるため）。
 
 写しには commit 前の計画も入る。依存は入れなくてよい（Codex は動かさない）。
 
@@ -39,6 +39,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/codex_review.py" run "$(git rev-parse --s
 ```
 
 - Codex は読み取り専用のサンドボックスで動く。`--base` は要らない
+- prepare で `--max-rounds` を付けたときは、run にも同じ値を付ける
 - `run_in_background` で走らせ、終わりの通知を待つ
 - 成功すると `codex-review/spec-round-<n>.json` に保存され、`verdict`（ready / revise）、重大度ごとの件数、方向ごとの件数（`directions`）が返る
 - 終了コード 3 なら `log` を読んで原因を tato に伝える。失敗は `codex-review/spec-failures.jsonl` に数えられる（実装の検証とは別）
@@ -67,7 +68,7 @@ hc run --bg --no-notify --name <名前> --cwd "$(git rev-parse --show-toplevel)"
 
 ## 4. 指摘を確かめて仕分ける
 
-各指摘について、まず `quote` が `location` の成果物に本当にあるか、`why_link` が proposal の Why にあるかを確かめる。合わないものは、方向にかかわらず（`over-scope` でも）「退ける」にする。確かめに残った指摘を次のように分ける:
+各指摘について、まず `quote` が `location` の成果物に本当にあるか、`why_link` が null でなければその文が proposal の Why にあるかを確かめる（null は「結びつく Why が無い」という主張なので、それだけで退けない）。合わないものは、方向にかかわらず（`over-scope` でも）「退ける」にする。確かめに残った指摘を次のように分ける:
 
 | 仕分け | どんなとき |
 |---|---|
@@ -95,7 +96,7 @@ Codex の要約: <summary を 1〜2 行>
 人が決めること: <件数>（下に一覧）
 ```
 
-そのあと tato に、「人が決める」を 1 件ずつ短く示し（何を足す・消すか、Why との対応、Claude の推奨）、決めてもらう。決まったら `openspec-update-change` の流れで計画を直し、`openspec validate --strict` を通し、記録の「仕分け」の横に決定を書き足す。
+そのあと tato に、「人が決める」を 1 件ずつ短く示し（何を足す・消すか、Why との対応、Claude の推奨）、決めてもらう。「反映する案」も 1 件ずつ（どこをどう直すか）示して可否をもらう。「反映する案」だけの検証でも、この段は飛ばさない。決まったら `openspec-update-change` の流れで計画を直し、`openspec validate --strict` を通し、記録の「仕分け」の横に決定を書き足す。
 
 ## 6. 片付け（必ず）
 
