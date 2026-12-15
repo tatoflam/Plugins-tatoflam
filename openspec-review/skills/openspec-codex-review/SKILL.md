@@ -57,9 +57,10 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/codex_review.py" run "$(git rev-parse --s
 
 ```bash
 SPACE="$(hc get "$HC_TERMINAL_ID" --json | python3 -c 'import json,sys;print(json.load(sys.stdin)["labels"].get("herdr.space",""))')"
+HERDR=(); [ -n "$SPACE" ] && HERDR=(--label herdr.space="$SPACE" --label herdr.tab=cx-c<n>)  # zsh でも bash でも語に分かれる
 hc run --bg --no-notify --name <名前> --cwd "$(git rev-parse --show-toplevel)" \
   --label role=codex-review --label phase=code --label change=<change> --label round=<n> \
-  ${SPACE:+--label herdr.space="$SPACE" --label herdr.tab=cx-c<n>} \
+  "${HERDR[@]}" \
   -- env PATH="$PATH" TMPDIR="$TMPDIR" python3 "${CLAUDE_PLUGIN_ROOT}/scripts/codex_review.py" run \
   "$(git rev-parse --show-toplevel)" <change> --worktree <worktree> --base <base>
 ```

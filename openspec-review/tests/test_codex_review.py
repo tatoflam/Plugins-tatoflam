@@ -775,6 +775,41 @@ class AgentStatus(Base):
         self.assertEqual(code, 3)
         self.assertEqual(self.reports(raw), ["state=working:app=codex", "state=error:app=codex"])
 
+    def test_spec_review_reports_working_then_done(self):
+        prep = self.prepared("--phase", "spec")
+        args = self.run_args(prep, "--phase", "spec")
+        code, stdout, raw = self.on_pty(args, self.herder_env(FAKE_CODEX_ANSWER=json.dumps(SPEC_VALID)))
+        self.assertEqual(code, 0, stdout)
+        self.assertEqual(json.loads(stdout)["phase"], "spec")
+        self.assertEqual(self.reports(raw), ["state=working:app=codex", "state=done:app=codex"])
+
+    def test_stop_while_recording_reports_error_and_counts_failure(self):
+        """Codex has answered, the answer is being saved, and the run is stopped (review round 1, F1)."""
+        prep = self.prepared()
+        saved = self.repo / "openspec/changes/add-thing/codex-review/round-1.json"
+        record = self.tmp / "codex-call.json"
+        # codex waits a little after starting, so the FIFO is planted after the round was counted
+        (self.bin / "codex").write_text(FAKE_CODEX.replace("mode = os.environ", "time.sleep(0.5); mode = os.environ"))
+
+        def stop(proc):
+            deadline = time.monotonic() + 15
+            while not record.exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            saved.parent.mkdir(parents=True, exist_ok=True)
+            os.mkfifo(saved)  # writing the answer blocks here until the run is stopped
+            time.sleep(1.5)
+            proc.send_signal(signal.SIGTERM)
+
+        code, stdout, raw = self.on_pty(self.run_args(prep, "--base", prep["base"]), self.herder_env(), during=stop)
+        self.assertEqual(code, 3, stdout)
+        self.assertEqual(self.reports(raw), ["state=working:app=codex", "state=error:app=codex"])
+        out = json.loads(stdout)
+        self.assertIn("止められた", out["message"])
+        self.assertEqual(json.loads((Path(prep["worktree"]).parent / "result.json").read_text()), out)
+        self.assertFalse(saved.exists())
+        fails = saved.parent / "failures.jsonl"
+        self.assertEqual(len(fails.read_text().splitlines()), 1)
+
     def test_refusal_reports_error_without_working(self):
         prep = self.prepared()
         code, stdout, raw = self.on_pty(self.run_args(prep, "--phase", "spec"), self.herder_env())

@@ -577,21 +577,20 @@ def cmd_run(a: argparse.Namespace) -> dict:
     timeout = a.timeout if a.timeout is not None else phase.timeout
     try:
         prompt = build_prompt(a.change, a.base if phase.needs_diff else None, n, max_rounds, phase)
-        old = {sig: signal.signal(sig, _raise_stopped) for sig in STOP_SIGNALS}
+        report_status("working")
+        text, log = run_codex(wt, prompt, timeout, a.codex_arg or [], permission_args(root, wt, phase.extends), phase)
+        saved = review_dir(cdir) / f"{phase.prefix}-{n}.json"
         try:
-            report_status("working")
-            text, log = run_codex(wt, prompt, timeout, a.codex_arg or [], permission_args(root, wt, phase.extends), phase)
-        finally:
-            for sig, handler in old.items():
-                signal.signal(sig, handler)
-        data = parse_answer(text, phase)
+            data = parse_answer(text, phase)
+            saved.parent.mkdir(exist_ok=True)
+            saved.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+        except Stopped as e:
+            # stopped after Codex answered: drop a half-written answer and count the round as failed
+            saved.unlink(missing_ok=True)
+            raise CodexFailed(f"run が外から止められたので記録をやめました（ログ: {log}）") from e
     except CodexFailed as e:
         record_failure(cdir, n, str(e), phase)
         raise
-    rdir = review_dir(cdir)
-    rdir.mkdir(exist_ok=True)
-    saved = rdir / f"{phase.prefix}-{n}.json"
-    saved.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
     counts = {s: sum(f["severity"] == s for f in data["findings"]) for s in ("critical", "major", "minor")}
     result = {"phase": phase.name, "round": n, "verdict": data["verdict"], "counts": counts,
               "saved": str(saved), "log": str(log)}
@@ -630,23 +629,31 @@ def main(argv: list[str] | None = None) -> int:
     pc = sub.add_parser("cleanup")
     pc.add_argument("--worktree", required=True)
     a = p.parse_args(argv)
+    # a run stopped by a signal at any point must still end with an error report and a result
+    old = {sig: signal.signal(sig, _raise_stopped) for sig in STOP_SIGNALS} if a.cmd == "run" else {}
     try:
         try:
-            result = {"prepare": cmd_prepare, "run": cmd_run, "cleanup": cmd_cleanup}[a.cmd](a)
-            code = 0
-        except Refused as e:
-            result, code = {"error": "refused", "message": str(e)}, 2
-        except CodexFailed as e:
-            result, code = {"error": "codex_failed", "message": str(e)}, 3
-        line = json.dumps(result, ensure_ascii=False)
+            try:
+                result = {"prepare": cmd_prepare, "run": cmd_run, "cleanup": cmd_cleanup}[a.cmd](a)
+                code = 0
+            except Refused as e:
+                result, code = {"error": "refused", "message": str(e)}, 2
+            except CodexFailed as e:
+                result, code = {"error": "codex_failed", "message": str(e)}, 3
+            except Stopped:
+                result, code = {"error": "codex_failed", "message": "run が外から止められました"}, 3
+            line = json.dumps(result, ensure_ascii=False)
+            if a.cmd == "run":
+                write_result(Path(a.worktree), line)
+        except BaseException:
+            if a.cmd == "run":
+                report_status("error")
+            raise
         if a.cmd == "run":
-            write_result(Path(a.worktree), line)
-    except BaseException:
-        if a.cmd == "run":
-            report_status("error")
-        raise
-    if a.cmd == "run":
-        report_status("done" if code == 0 else "error")
+            report_status("done" if code == 0 else "error")
+    finally:
+        for sig, handler in old.items():
+            signal.signal(sig, handler)
     print(line)
     return code
 

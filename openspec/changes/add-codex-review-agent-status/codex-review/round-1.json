@@ -1,0 +1,65 @@
+{
+  "verdict": "fail",
+  "summary": "The normal status transitions and OSC filtering work in the new PTY tests. I reproduced a SIGTERM during result recording that leaves working as the final status, and a mutation test showed that all eight new tests pass with spec-phase working reports disabled. The full suite passed 53 of 54 tests, with the remaining test blocked by sandbox restrictions. Ruff reported 21 diagnostics.",
+  "commands_run": [
+    {
+      "command": "git diff --stat 4bd6ea00c54437609fa89f3f117159c222d688e5 HEAD",
+      "exit_code": 0,
+      "note": "10 changed files, 337 insertions and 10 deletions."
+    },
+    {
+      "command": "head -45 .agents/skills/openspec/SKILL.md; git diff 4bd6ea00c54437609fa89f3f117159c222d688e5 HEAD",
+      "exit_code": 0,
+      "note": "Read the implementation, tests, documentation and all change artifacts."
+    },
+    {
+      "command": "nl -ba openspec-review/scripts/codex_review.py | sed -n '405,610p'; sed -n '80,142p' openspec-review/tests/test_codex_review.py; ls -a; ruff check --no-cache openspec-review",
+      "exit_code": 1,
+      "note": "Signal handlers are restored before answer parsing and recording. Ruff reported 21 diagnostics."
+    },
+    {
+      "command": "grep -A14 'def write_result' openspec-review/scripts/codex_review.py; grep -nE 'REAL_CODEX|skip|VALID_SPEC' openspec-review/tests/test_codex_review.py; ls -a openspec-review; ruff check --isolated --no-cache openspec-review",
+      "exit_code": 1,
+      "note": "Inspected result persistence and sandbox test dependencies. Isolated Ruff also reported 21 diagnostics. No project type-checker configuration was present."
+    },
+    {
+      "command": "TMPDIR=$PWD HOME=$PWD CODEX_HOME=$PWD python3 -B -m unittest discover -s openspec-review/tests",
+      "exit_code": 1,
+      "note": "54 tests ran, 53 passed. RealSandbox failed because sandbox-exec returned sandbox_apply: Operation not permitted."
+    },
+    {
+      "command": "TMPDIR=$PWD HOME=$PWD PYTHONPATH=openspec-review/tests python3 -B - <<'PY'\nfrom test_codex_review import *\nt=AgentStatus()\nt.setUp()\ntry:\n p=t.prepared()\n d=t.repo/'openspec/changes/add-thing/codex-review'\n d.mkdir(exist_ok=True)\n f=d/(cr.PHASES['code'].prefix+'-1.json')\n def stop(proc):\n  for i in range(500):\n   if (t.tmp/'codex-call.json').exists():break\n   time.sleep(.01)\n  os.mkfifo(f)\n  time.sleep(.7)\n  proc.terminate()\n (t.bin/'codex').write_text(FAKE_CODEX.replace('mode = os.environ','time.sleep(.3); mode = os.environ'))\n c,o,r=t.on_pty(t.run_args(p,'--base',p['base']),t.herder_env(),stop)\n print(c,r)\nfinally:t.tearDown()\nPY",
+      "exit_code": 0,
+      "note": "The review process exited -15 during recording. The PTY contained working and no error."
+    },
+    {
+      "command": "TMPDIR=$PWD HOME=$PWD PYTHONPATH=openspec-review/tests python3 -B - <<'PY'\nimport test_codex_review as t, tempfile, unittest\nwith tempfile.TemporaryDirectory() as d:\n p=t.Path(d)/'probe.py'\n p.write_text('__file__='+repr(str(t.SCRIPT))+'\\nexec(compile('+repr(t.SCRIPT.read_text().replace('report_status(\"working\")','if phase.name == \"code\": report_status(\"working\")'))+',__file__,\"exec\"))')\n t.SCRIPT=p\n unittest.main(module=t,argv=['probe','AgentStatus'])\nPY",
+      "exit_code": 0,
+      "note": "All eight AgentStatus tests passed with working deliberately disabled for spec reviews in a temporary copy."
+    }
+  ],
+  "findings": [
+    {
+      "id": "F1",
+      "severity": "critical",
+      "category": "spec-mismatch",
+      "file": "openspec-review/scripts/codex_review.py",
+      "line": 585,
+      "claim": "A run stopped by SIGTERM or SIGHUP after Codex returns but before recording finishes can exit with working as its last report. Restoring the default signal handlers before parsing and saving lets termination bypass main's exception handler.",
+      "evidence": "The contract requires error when externally stopped (「外から止められた…ときは `error` を報告しなければならない」). The PTY probe delayed the saved-answer write with a FIFO and sent SIGTERM. It returned -15 and emitted only ESC]7501;state=working:app=codex BEL, followed by ordinary progress text. No error report was emitted.",
+      "repro": "TMPDIR=$PWD HOME=$PWD PYTHONPATH=openspec-review/tests python3 -B - <<'PY'\nfrom test_codex_review import *\nt=AgentStatus()\nt.setUp()\ntry:\n p=t.prepared()\n d=t.repo/'openspec/changes/add-thing/codex-review'\n d.mkdir(exist_ok=True)\n f=d/(cr.PHASES['code'].prefix+'-1.json')\n def stop(proc):\n  for i in range(500):\n   if (t.tmp/'codex-call.json').exists():break\n   time.sleep(.01)\n  os.mkfifo(f)\n  time.sleep(.7)\n  proc.terminate()\n (t.bin/'codex').write_text(FAKE_CODEX.replace('mode = os.environ','time.sleep(.3); mode = os.environ'))\n c,o,r=t.on_pty(t.run_args(p,'--base',p['base']),t.herder_env(),stop)\n print(c,t.reports(r))\nfinally:t.tearDown()\nPY",
+      "confidence": "high"
+    },
+    {
+      "id": "F2",
+      "severity": "major",
+      "category": "missing-test",
+      "file": "openspec-review/tests/test_codex_review.py",
+      "line": 731,
+      "claim": "The status tests never launch a successful spec-phase review on a PTY. The only spec-phase invocation deliberately fails origin validation, leaving the explicitly specified working scenario uncovered.",
+      "evidence": "The Working while Codex runs scenario explicitly names a spec review (「仕様の検証の `run` が Codex を起こす」). A temporary mutation restricted working to code reviews. The entire AgentStatus suite still reported 'Ran 8 tests in 11.649s' and 'OK'.",
+      "repro": "TMPDIR=$PWD HOME=$PWD PYTHONPATH=openspec-review/tests python3 -B - <<'PY'\nimport test_codex_review as t, tempfile, unittest\nwith tempfile.TemporaryDirectory() as d:\n p=t.Path(d)/'probe.py'\n p.write_text('__file__='+repr(str(t.SCRIPT))+'\\nexec(compile('+repr(t.SCRIPT.read_text().replace('report_status(\"working\")','if phase.name == \"code\": report_status(\"working\")'))+',__file__,\"exec\"))')\n t.SCRIPT=p\n unittest.main(module=t,argv=['probe','AgentStatus'])\nPY",
+      "confidence": "high"
+    }
+  ]
+}
