@@ -24,7 +24,7 @@
 ## 4. 実地の確かめ
 
 - [x] 4.1 `hc run` で `run` を偽の codex で起こし、`hc get` の `status` が `{working, app: codex}` から done（失敗させた場合は error）に変わることを確かめる。課金はない。
-- [ ] 4.2 tato に herdr のアプリの画面で、Codex の印とタブの状態を見てもらう。
+- [x] 4.2 tato に herdr のアプリの画面で、Codex の印とタブの状態を見てもらう。（2026-12-16、試しの端末 `cx-demo` で tato が画面に出るのを確認）
 
 ## Workflow follow-up
 
