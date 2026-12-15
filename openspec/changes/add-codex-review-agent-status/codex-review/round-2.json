@@ -1,0 +1,91 @@
+{
+  "verdict": "fail",
+  "summary": "Both round-one regression tests pass, and the configured Ruff check passes. Further probes exposed a data-loss race in the new signal cleanup, an uncounted stopped review, and a gap in testing when working is emitted. The full suite passed 55 of 56 tests, with RealSandbox blocked by sandbox-exec permissions. The previous explanations for the lint and sandbox results hold.",
+  "commands_run": [
+    {
+      "command": "git diff --stat 4bd6ea00c54437609fa89f3f117159c222d688e5 HEAD",
+      "exit_code": 0,
+      "note": "14 files changed, 480 insertions and 23 deletions."
+    },
+    {
+      "command": "cat .agents/skills/openspec/SKILL.md; git diff 4bd6ea00c54437609fa89f3f117159c222d688e5 HEAD -- .claude-plugin openspec-review",
+      "exit_code": 0,
+      "note": "Read the implementation, documentation, version changes and regression tests."
+    },
+    {
+      "command": "cat openspec/changes/add-codex-review-agent-status/{specs/*/spec.md,codex-review.md,codex-review/*.json,design.md}; sed -n '400,523p' openspec-review/scripts/codex_review.py; ls -a openspec-review; which ruff mypy",
+      "exit_code": 1,
+      "note": "Read the delta contract, previous findings, responses and signal handling. Ruff available, mypy unavailable."
+    },
+    {
+      "command": "ruff check --no-cache --config dev-standards/scripts/ruff.toml openspec-review; TMPDIR=$PWD HOME=$PWD CODEX_HOME=$PWD python3 -B -m unittest discover -s openspec-review/tests",
+      "exit_code": 1,
+      "note": "Ruff passed. 55 of 56 tests passed, including both round-one regressions. RealSandbox failed with sandbox_apply: Operation not permitted."
+    },
+    {
+      "command": "grep -A18 'def write_result' openspec-review/scripts/codex_review.py; cat openspec/changes/add-codex-review-agent-status/{proposal,tasks}.md; grep -n 'Stopped\\|write_result\\|report_status' openspec-review/scripts/codex_review.py",
+      "exit_code": 0,
+      "note": "Inspected result persistence, signal paths, proposal and tasks."
+    },
+    {
+      "command": "sed -n '550,635p' openspec-review/scripts/codex_review.py; cat openspec/specs/codex-review-herder/spec.md | head -65",
+      "exit_code": 0,
+      "note": "Confirmed unconditional answer deletion on interruption and the existing stopped-run accounting requirement."
+    },
+    {
+      "command": "TMPDIR=$PWD HOME=$PWD PYTHONPATH=openspec-review/tests python3 -B - <<'PY'\nfrom test_codex_review import *\nt=AgentStatus(); t.setUp()\ntry:\n a,b=t.prepared(),t.prepared()\n f=t.repo/'openspec/changes/add-thing/codex-review/round-1.json'\n w=t.tmp/'slow.py'\n w.write_text(f'import sys,time; sys.path.insert(0,{str(SCRIPT.parent)!r}); import codex_review as c\\ndef slow(*args):\\n print(\"ready\",flush=True); time.sleep(15)\\nc.parse_answer=slow;sys.exit(c.main())')\n args=t.run_args(a,'--base',a['base']); args[1]=str(w)\n p=subprocess.Popen(args,env=t.env,stdout=subprocess.PIPE)\n print(p.stdout.readline())\n print(t.on_pty(t.run_args(b,'--base',b['base']),t.herder_env())[0],f.exists())\n p.terminate();print(p.communicate(),f.exists())\nfinally:t.tearDown()\nPY",
+      "exit_code": 0,
+      "note": "Concurrent review completed with exit 0 and saved answer present. Terminating the first review during parsing deleted that answer."
+    },
+    {
+      "command": "TMPDIR=$PWD HOME=$PWD PYTHONPATH=openspec-review/tests python3 -B - <<'PY'\nimport test_codex_review as t\nfor mode in ['absent','late']:\n with t.tempfile.TemporaryDirectory() as d:\n  p=t.Path(d)/'probe.py'\n  s=t.SCRIPT.read_text().replace('report_status(\"working\")','if phase.name == \"code\": report_status(\"working\")')\n  if mode=='late':s=s.replace('        saved = review_dir(cdir)', '        if phase.name == \"spec\": report_status(\"working\")\\n        saved = review_dir(cdir)')\n  p.write_text('__file__='+repr(str(t.SCRIPT))+'\\nexec('+repr(s)+')')\n  with t.unittest.mock.patch.object(t,'SCRIPT',p):\n   t.unittest.main(module=t,argv=['probe','AgentStatus.test_spec_review_reports_working_then_done' if mode=='absent' else 'AgentStatus'],exit=False)\nPY",
+      "exit_code": 0,
+      "note": "The new spec-phase test correctly failed when working was absent. All 10 status tests passed when spec-phase working was delayed until after Codex returned."
+    },
+    {
+      "command": "TMPDIR=$PWD HOME=$PWD PYTHONPATH=openspec-review/tests python3 -B - <<'PY'\nfrom test_codex_review import *\nt=AgentStatus();t.setUp()\ntry:\n a=t.prepared()\n (t.bin/'codex').write_text(FAKE_CODEX+'\\nimport os,sys\\nf=sys.argv[sys.argv.index(\"-o\")+1];os.unlink(f);os.mkfifo(f)\\n')\n def stop(p):\n  time.sleep(1);p.terminate()\n c,o,r=t.on_pty(t.run_args(a,'--base',a['base']),t.herder_env(),stop)\n print(c,t.reports(r),o.decode(),list(t.repo.rglob('failures.jsonl')))\nfinally:t.tearDown()\nPY",
+      "exit_code": 0,
+      "note": "A FIFO substituted for the last message was correctly rejected and counted as a failure."
+    },
+    {
+      "command": "TMPDIR=$PWD HOME=$PWD PYTHONPATH=openspec-review/tests python3 -B - <<'PY'\nfrom test_codex_review import *\nt=AgentStatus();t.setUp()\ntry:\n a=t.prepared()\n (t.bin/'codex').write_text(FAKE_CODEX+'\\nimport subprocess;subprocess.Popen([\"sleep\",\"3\"])\\n')\n def stop(p):\n  time.sleep(1);p.terminate()\n c,o,r=t.on_pty(t.run_args(a,'--base',a['base']),t.herder_env(),stop)\n print(c,t.reports(r),o.decode(),list(t.repo.rglob('failures.jsonl')))\nfinally:t.tearDown()\nPY",
+      "exit_code": 0,
+      "note": "SIGTERM during output-pump shutdown produced exit 3 and working/error reports, but no failures.jsonl."
+    }
+  ],
+  "findings": [
+    {
+      "id": "F1",
+      "severity": "critical",
+      "category": "edge-case",
+      "file": "openspec-review/scripts/codex_review.py",
+      "line": 589,
+      "claim": "Stopping a review during answer parsing can delete a different concurrent review's successfully recorded answer. The new exception handler unconditionally unlinks the shared round filename even if the interrupted process has never opened it.",
+      "evidence": "The concurrent probe prepared two snapshots for round 1, paused the first at parse_answer, and completed the second. It printed `0 True` for the successful review and file existence. After SIGTERM to the first process, its codex_failed response was followed by `False` for the same file. The successful review's saved path now points to a missing file.",
+      "repro": "TMPDIR=$PWD HOME=$PWD PYTHONPATH=openspec-review/tests python3 -B - <<'PY'\nfrom test_codex_review import *\nt=AgentStatus(); t.setUp()\ntry:\n a,b=t.prepared(),t.prepared()\n f=t.repo/'openspec/changes/add-thing/codex-review/round-1.json'\n w=t.tmp/'slow.py'\n w.write_text(f'import sys,time; sys.path.insert(0,{str(SCRIPT.parent)!r}); import codex_review as c\\ndef slow(*args):\\n print(\"ready\",flush=True); time.sleep(15)\\nc.parse_answer=slow;sys.exit(c.main())')\n args=t.run_args(a,'--base',a['base']); args[1]=str(w)\n p=subprocess.Popen(args,env=t.env,stdout=subprocess.PIPE)\n print(p.stdout.readline())\n print(t.on_pty(t.run_args(b,'--base',b['base']),t.herder_env())[0],f.exists())\n p.terminate();print(p.communicate(),f.exists())\nfinally:t.tearDown()\nPY",
+      "confidence": "high"
+    },
+    {
+      "id": "F2",
+      "severity": "major",
+      "category": "silent-failure",
+      "file": "openspec-review/scripts/codex_review.py",
+      "line": 643,
+      "claim": "A stop while run_codex is joining the output thread bypasses failure accounting. The new main-level Stopped handler returns codex_failed and reports error without recording the failed round, allowing the round limit to be bypassed.",
+      "evidence": "The existing herder requirement says 「止められた実行は失敗として数え、結果のファイルにその旨を書かなければならない」. With a fake Codex child keeping stdout open during pump.join, SIGTERM produced `3 ['state=working:app=codex', 'state=error:app=codex']`, a stopped-run JSON response, and `[]` for failures.jsonl. The join is outside run_codex's Stopped catch, and cmd_run only records CodexFailed.",
+      "repro": "TMPDIR=$PWD HOME=$PWD PYTHONPATH=openspec-review/tests python3 -B - <<'PY'\nfrom test_codex_review import *\nt=AgentStatus();t.setUp()\ntry:\n a=t.prepared()\n (t.bin/'codex').write_text(FAKE_CODEX+'\\nimport subprocess;subprocess.Popen([\"sleep\",\"3\"])\\n')\n def stop(p):\n  time.sleep(1);p.terminate()\n c,o,r=t.on_pty(t.run_args(a,'--base',a['base']),t.herder_env(),stop)\n print(c,t.reports(r),o.decode(),list(t.repo.rglob('failures.jsonl')))\nfinally:t.tearDown()\nPY",
+      "confidence": "high"
+    },
+    {
+      "id": "F3",
+      "severity": "major",
+      "category": "missing-test",
+      "file": "openspec-review/tests/test_codex_review.py",
+      "line": 784,
+      "claim": "The new spec-phase regression test verifies the final sequence of reports but never checks that working is visible before Codex starts or while it runs. All status tests still pass if the spec review emits working only after Codex has finished.",
+      "evidence": "The delta requires 「Codex を起こす前に、状態 `working` とアプリ名 `codex` を報告しなければならない」. Moving only the spec-phase working call to immediately after run_codex returned produced `Ran 10 tests in 15.428s` and `OK`. Removing the call entirely failed the new test, confirming the round-one fix covers presence but leaves timing unchecked.",
+      "repro": "TMPDIR=$PWD HOME=$PWD PYTHONPATH=openspec-review/tests python3 -B - <<'PY'\nimport test_codex_review as t\nwith t.tempfile.TemporaryDirectory() as d:\n p=t.Path(d)/'probe.py'\n s=t.SCRIPT.read_text().replace('report_status(\"working\")','if phase.name == \"code\": report_status(\"working\")')\n s=s.replace('        saved = review_dir(cdir)', '        if phase.name == \"spec\": report_status(\"working\")\\n        saved = review_dir(cdir)')\n p.write_text('__file__='+repr(str(t.SCRIPT))+'\\nexec('+repr(s)+')')\n with t.unittest.mock.patch.object(t,'SCRIPT',p):\n  t.unittest.main(module=t,argv=['probe','AgentStatus'])\nPY",
+      "confidence": "high"
+    }
+  ]
+}

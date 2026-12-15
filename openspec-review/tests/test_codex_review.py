@@ -725,6 +725,10 @@ class AgentStatus(Base):
     def herder_env(self, **extra):
         return {**self.env, "HC_TERMINAL_ID": "t-test", **extra}
 
+    def assert_working_before_codex(self, raw):
+        """working is on the terminal before Codex's first line (review round 2 F3)."""
+        self.assertLess(raw.index(b"\x1b]7501;state=working"), raw.index(b"fake codex is reading files"))
+
     def reports(self, raw):
         return [m.decode() for m in OSC_7501.findall(raw)]
 
@@ -733,6 +737,7 @@ class AgentStatus(Base):
         code, stdout, raw = self.on_pty(self.run_args(prep, "--base", prep["base"]), self.herder_env())
         self.assertEqual(code, 0, stdout)
         self.assertEqual(self.reports(raw), ["state=working:app=codex", "state=done:app=codex"])
+        self.assert_working_before_codex(raw)
         out = json.loads(stdout)
         self.assertEqual(json.loads((Path(prep["worktree"]).parent / "result.json").read_text()), out)
         self.assertNotIn(b"7501", stdout)
@@ -782,33 +787,90 @@ class AgentStatus(Base):
         self.assertEqual(code, 0, stdout)
         self.assertEqual(json.loads(stdout)["phase"], "spec")
         self.assertEqual(self.reports(raw), ["state=working:app=codex", "state=done:app=codex"])
+        self.assert_working_before_codex(raw)
+
+    def slow_parse_args(self, prep):
+        """run, but with the answer check paused so the run can be stopped after Codex has answered."""
+        wrapper = self.tmp / "slow_parse.py"
+        wrapper.write_text(
+            "import sys, time\n"
+            f"sys.path.insert(0, {str(SCRIPT.parent)!r})\n"
+            "import codex_review as c\n"
+            "def slow(*args):\n"
+            "    print('parsing', file=sys.stderr, flush=True)\n"
+            "    time.sleep(30)\n"
+            "c.parse_answer = slow\n"
+            "sys.exit(c.main())\n"
+        )
+        args = self.run_args(prep, "--base", prep["base"])
+        args[1] = str(wrapper)
+        return args
 
     def test_stop_while_recording_reports_error_and_counts_failure(self):
-        """Codex has answered, the answer is being saved, and the run is stopped (review round 1, F1)."""
+        """Codex has answered and the run is stopped before the answer is saved (review round 1 F1)."""
         prep = self.prepared()
-        saved = self.repo / "openspec/changes/add-thing/codex-review/round-1.json"
+        rdir = self.repo / "openspec/changes/add-thing/codex-review"
         record = self.tmp / "codex-call.json"
-        # codex waits a little after starting, so the FIFO is planted after the round was counted
-        (self.bin / "codex").write_text(FAKE_CODEX.replace("mode = os.environ", "time.sleep(0.5); mode = os.environ"))
 
         def stop(proc):
             deadline = time.monotonic() + 15
             while not record.exists() and time.monotonic() < deadline:
                 time.sleep(0.05)
-            saved.parent.mkdir(parents=True, exist_ok=True)
-            os.mkfifo(saved)  # writing the answer blocks here until the run is stopped
+            time.sleep(1.5)
+            proc.send_signal(signal.SIGTERM)
+
+        code, stdout, raw = self.on_pty(self.slow_parse_args(prep), self.herder_env(), during=stop)
+        self.assertIn(b"parsing", raw)
+        self.assertEqual(code, 3, stdout)
+        self.assertEqual(self.reports(raw), ["state=working:app=codex", "state=error:app=codex"])
+        out = json.loads(stdout)
+        self.assertIn("止められた", out["message"])
+        self.assertEqual(json.loads((Path(prep["worktree"]).parent / "result.json").read_text()), out)
+        self.assertEqual(sorted(p.name for p in rdir.iterdir()), ["failures.jsonl"])
+        self.assertEqual(len((rdir / "failures.jsonl").read_text().splitlines()), 1)
+
+    def test_stopped_run_keeps_another_runs_answer(self):
+        """A stopped run must not remove the answer a concurrent run saved (review round 2 F1)."""
+        first, second = self.prepared(), self.prepared()
+        saved = self.repo / "openspec/changes/add-thing/codex-review/round-1.json"
+        proc = subprocess.Popen(  # noqa: S603
+            self.slow_parse_args(first), env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+        )
+        try:
+            for line in iter(proc.stderr.readline, b""):
+                if b"parsing" in line:
+                    break
+            else:
+                self.fail("the first run never reached the answer check")
+            code, out = self.cli("run", str(self.repo), "add-thing", "--worktree", second["worktree"],
+                                 "--base", second["base"])
+            self.assertEqual(code, 0, out)
+            self.assertTrue(saved.is_file())
+        finally:
+            proc.terminate()
+            proc.communicate(timeout=15)
+        self.assertEqual(proc.returncode, 3)
+        self.assertEqual(json.loads(saved.read_text()), VALID)
+
+    def test_stop_after_codex_exits_counts_failure(self):
+        """Codex exited but a process it started holds the output open (review round 2 F2)."""
+        prep = self.prepared()
+        (self.bin / "codex").write_text(FAKE_CODEX + '\nimport subprocess\nsubprocess.Popen(["sleep", "20"])\n')
+        record = self.tmp / "codex-call.json"
+
+        def stop(proc):
+            deadline = time.monotonic() + 15
+            while not record.exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
             time.sleep(1.5)
             proc.send_signal(signal.SIGTERM)
 
         code, stdout, raw = self.on_pty(self.run_args(prep, "--base", prep["base"]), self.herder_env(), during=stop)
         self.assertEqual(code, 3, stdout)
         self.assertEqual(self.reports(raw), ["state=working:app=codex", "state=error:app=codex"])
-        out = json.loads(stdout)
-        self.assertIn("止められた", out["message"])
-        self.assertEqual(json.loads((Path(prep["worktree"]).parent / "result.json").read_text()), out)
-        self.assertFalse(saved.exists())
-        fails = saved.parent / "failures.jsonl"
+        fails = self.repo / "openspec/changes/add-thing/codex-review/failures.jsonl"
         self.assertEqual(len(fails.read_text().splitlines()), 1)
+        self.assertFalse((self.repo / "openspec/changes/add-thing/codex-review/round-1.json").exists())
 
     def test_refusal_reports_error_without_working(self):
         prep = self.prepared()

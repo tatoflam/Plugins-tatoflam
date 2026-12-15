@@ -508,7 +508,12 @@ def run_codex(
             _kill(proc)
             raise CodexFailed(f"run が外から止められたので Codex を止めました（ログ: {log}）") from e
         finally:
-            pump.join(timeout=5)
+            try:
+                pump.join(timeout=5)
+            except Stopped as e:
+                # Codex has exited but something it started may still hold the output open
+                _kill(proc)
+                raise CodexFailed(f"run が外から止められたので Codex を止めました（ログ: {log}）") from e
     if proc.returncode != 0:
         raise CodexFailed(f"codex exec が終了コード {proc.returncode} で終わりました（ログ: {log}）")
     if not out.is_file():
@@ -576,18 +581,17 @@ def cmd_run(a: argparse.Namespace) -> dict:
     check_origin(wt, root, a.change, phase, n)
     timeout = a.timeout if a.timeout is not None else phase.timeout
     try:
-        prompt = build_prompt(a.change, a.base if phase.needs_diff else None, n, max_rounds, phase)
-        report_status("working")
-        text, log = run_codex(wt, prompt, timeout, a.codex_arg or [], permission_args(root, wt, phase.extends), phase)
-        saved = review_dir(cdir) / f"{phase.prefix}-{n}.json"
         try:
+            prompt = build_prompt(a.change, a.base if phase.needs_diff else None, n, max_rounds, phase)
+            report_status("working")
+            text, log = run_codex(
+                wt, prompt, timeout, a.codex_arg or [], permission_args(root, wt, phase.extends), phase
+            )
             data = parse_answer(text, phase)
-            saved.parent.mkdir(exist_ok=True)
-            saved.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+            saved = save_answer(review_dir(cdir), f"{phase.prefix}-{n}.json", data)
         except Stopped as e:
-            # stopped after Codex answered: drop a half-written answer and count the round as failed
-            saved.unlink(missing_ok=True)
-            raise CodexFailed(f"run が外から止められたので記録をやめました（ログ: {log}）") from e
+            # stopped outside Codex itself (e.g. while reading or saving its answer): still a failed round
+            raise CodexFailed("run が外から止められたので記録をやめました") from e
     except CodexFailed as e:
         record_failure(cdir, n, str(e), phase)
         raise
@@ -601,6 +605,20 @@ def cmd_run(a: argparse.Namespace) -> dict:
             result["codex_verdict"] = data["verdict"]
         result["directions"] = {d: sum(f["direction"] == d for f in data["findings"]) for d in ("missing", "over-scope")}
     return result
+
+
+def save_answer(rdir: Path, name: str, data: dict) -> Path:
+    """Write the answer in one step: a stopped run never leaves a half-written file, and never removes another's."""
+    rdir.mkdir(exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=f".{name}-", dir=rdir)
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+        os.replace(tmp, rdir / name)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+    return rdir / name
 
 
 def cmd_cleanup(a: argparse.Namespace) -> dict:
