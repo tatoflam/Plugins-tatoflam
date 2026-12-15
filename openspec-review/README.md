@@ -49,6 +49,8 @@ t3a   cx-s2-add-codex-spec-review  python3       （親 t1y、labels: role=codex
 - 結果は写しの横の `result.json` に書かれ、Claude はそこから読みます。読んだら端末は `hc rm` で消します
 - 端末を `hc kill` で止める、または親の Claude が終わると、`run` は Codex を止め、その回の失敗として数えます
 - 端末の環境が違っても `codex` が見つかり、写しの置き場が prepare と同じになるよう、`PATH` と `TMPDIR` を渡して起こします
+- `run` は herder に自分の状態を伝えます（OSC 7501）。Codex を起こす前に `working`（アプリ名 `codex`）、成功したら `done`、失敗・時間切れ・止められた・前提で止まったときは `error` です。herdr のアプリでは Codex の印と、タブと space の状態の印になります（`hc get <端末> --json` の `status` でも見られます）。結果を読んだら端末は消すので、`done` が見えるのは短い間だけです
+- 状態を伝えるのは `HC_TERMINAL_ID` があり、標準エラーが端末のときだけです。それ以外では何も出さず、出力は変わりません。Codex の出力に混じった同じ報告は、画面に流す前に取り除くので、Codex が端末の状態を変えることはできません
 - herder が無いときは、今までどおり Claude の裏で動きます
 
 ## 準備（初回だけ）

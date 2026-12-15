@@ -15,6 +15,8 @@
         goes to stderr and to the log, so a terminal running `run` shows progress.
         The same JSON (also on refusal or failure) is written to <WT>/../result.json.
         A run stopped by SIGTERM/SIGHUP/SIGINT kills Codex and counts as a failure.
+        Inside a herder terminal (HC_TERMINAL_ID set and stderr a TTY) it reports its status
+        to herder with OSC 7501: working (app=codex) before Codex starts, then done or error.
 
     --phase spec reviews the plan (proposal/specs/design/tasks) before apply: Codex
     runs read-only, the answer follows spec-findings.schema.json and is saved to
@@ -436,6 +438,25 @@ def _tee(src, logf) -> None:
             pass
 
 
+AGENT_STATES = ("working", "done", "error")
+
+
+def report_status(state: str) -> None:
+    """Tell herder (OSC 7501) what this run is doing; nothing outside a herder terminal.
+
+    The payload is fixed text only, so nothing from the repository or Codex reaches it.
+    """
+    if state not in AGENT_STATES:
+        raise ValueError(state)
+    try:
+        if not (os.environ.get("HC_TERMINAL_ID") and sys.stderr.isatty()):
+            return
+        sys.stderr.buffer.write(f"\x1b]7501;state={state}:app=codex\x07".encode())
+        sys.stderr.flush()
+    except (OSError, ValueError, AttributeError):
+        pass
+
+
 def _kill(proc: subprocess.Popen) -> None:
     try:
         os.killpg(proc.pid, signal.SIGKILL)
@@ -558,6 +579,7 @@ def cmd_run(a: argparse.Namespace) -> dict:
         prompt = build_prompt(a.change, a.base if phase.needs_diff else None, n, max_rounds, phase)
         old = {sig: signal.signal(sig, _raise_stopped) for sig in STOP_SIGNALS}
         try:
+            report_status("working")
             text, log = run_codex(wt, prompt, timeout, a.codex_arg or [], permission_args(root, wt, phase.extends), phase)
         finally:
             for sig, handler in old.items():
@@ -609,15 +631,22 @@ def main(argv: list[str] | None = None) -> int:
     pc.add_argument("--worktree", required=True)
     a = p.parse_args(argv)
     try:
-        result = {"prepare": cmd_prepare, "run": cmd_run, "cleanup": cmd_cleanup}[a.cmd](a)
-        code = 0
-    except Refused as e:
-        result, code = {"error": "refused", "message": str(e)}, 2
-    except CodexFailed as e:
-        result, code = {"error": "codex_failed", "message": str(e)}, 3
-    line = json.dumps(result, ensure_ascii=False)
+        try:
+            result = {"prepare": cmd_prepare, "run": cmd_run, "cleanup": cmd_cleanup}[a.cmd](a)
+            code = 0
+        except Refused as e:
+            result, code = {"error": "refused", "message": str(e)}, 2
+        except CodexFailed as e:
+            result, code = {"error": "codex_failed", "message": str(e)}, 3
+        line = json.dumps(result, ensure_ascii=False)
+        if a.cmd == "run":
+            write_result(Path(a.worktree), line)
+    except BaseException:
+        if a.cmd == "run":
+            report_status("error")
+        raise
     if a.cmd == "run":
-        write_result(Path(a.worktree), line)
+        report_status("done" if code == 0 else "error")
     print(line)
     return code
 

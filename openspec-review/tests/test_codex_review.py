@@ -5,12 +5,15 @@ Run: python3 -m unittest discover -s openspec-review/tests
 
 import json
 import os
+import pty
+import re
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import time
 import unittest
 import unittest.mock
@@ -55,6 +58,7 @@ FAKE_CODEX = textwrap.dedent(
                        "files": sorted(os.listdir("."))}, f)
     print("fake codex is reading files", flush=True)
     print("\x1b]0;evil-title\x07\x1b[31mred\x1b[0m done", flush=True)
+    print("\x1b]7501;state=done:app=evil\x07planted status", flush=True)
     mode = os.environ.get("FAKE_CODEX_MODE", "valid")
     if mode == "sleep":
         time.sleep(30)
@@ -114,6 +118,7 @@ class Base(unittest.TestCase):
             FAKE_CODEX_ANSWER=json.dumps(VALID),
             FAKE_CODEX_RECORD=str(self.tmp / "codex-call.json"),
         )
+        self.env.pop("HC_TERMINAL_ID", None)  # tests choose herder or not explicitly
         (self.tmp / "t").mkdir()
         self.worktrees = []
 
@@ -672,3 +677,136 @@ class Visibility(Base):
         self.assertEqual(out["verdict"], "revise")
         self.assertEqual(out["codex_verdict"], "ready")
         self.assertEqual(json.loads(Path(out["saved"]).read_text())["verdict"], "ready")
+
+
+OSC_7501 = re.compile(rb"\x1b\]7501;([^\x07]*)\x07")
+
+
+class AgentStatus(Base):
+    """OSC 7501 status reports to herder: only in a herder terminal, never changes other output."""
+
+    def prepared(self, *extra):
+        code, prep = self.cli("prepare", str(self.repo), "add-thing", *extra)
+        self.assertEqual(code, 0, prep)
+        self.worktrees.append(prep["worktree"])
+        return prep
+
+    def run_args(self, prep, *extra):
+        return [sys.executable, str(SCRIPT), "run", str(self.repo), "add-thing", "--worktree", prep["worktree"], *extra]
+
+    def on_pty(self, args, env, during=None):
+        """Run with stderr on a pseudo terminal; return (exit code, stdout, raw terminal bytes)."""
+        master, slave = pty.openpty()
+        proc = subprocess.Popen(  # noqa: S603
+            args, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=slave
+        )
+        os.close(slave)
+        chunks = []
+
+        def read():
+            while True:
+                try:
+                    b = os.read(master, 4096)
+                except OSError:
+                    return
+                if not b:
+                    return
+                chunks.append(b)
+
+        reader = threading.Thread(target=read, daemon=True)
+        reader.start()
+        if during:
+            during(proc)
+        stdout, _ = proc.communicate(timeout=60)
+        reader.join(timeout=5)
+        os.close(master)
+        return proc.returncode, stdout, b"".join(chunks)
+
+    def herder_env(self, **extra):
+        return {**self.env, "HC_TERMINAL_ID": "t-test", **extra}
+
+    def reports(self, raw):
+        return [m.decode() for m in OSC_7501.findall(raw)]
+
+    def test_success_reports_working_then_done(self):
+        prep = self.prepared()
+        code, stdout, raw = self.on_pty(self.run_args(prep, "--base", prep["base"]), self.herder_env())
+        self.assertEqual(code, 0, stdout)
+        self.assertEqual(self.reports(raw), ["state=working:app=codex", "state=done:app=codex"])
+        out = json.loads(stdout)
+        self.assertEqual(json.loads((Path(prep["worktree"]).parent / "result.json").read_text()), out)
+        self.assertNotIn(b"7501", stdout)
+        self.assertNotIn("7501;state=working", Path(out["log"]).read_text())
+
+    def test_codex_output_cannot_set_status(self):
+        prep = self.prepared()
+        code, stdout, raw = self.on_pty(self.run_args(prep, "--base", prep["base"]), self.herder_env())
+        self.assertEqual(code, 0, stdout)
+        self.assertNotIn(b"app=evil", raw)
+        self.assertIn(b"planted status", raw)
+        self.assertIn("state=done:app=evil", Path(json.loads(stdout)["log"]).read_text())
+
+    def test_failure_reports_error(self):
+        prep = self.prepared()
+        code, _, raw = self.on_pty(self.run_args(prep, "--base", prep["base"]), self.herder_env(FAKE_CODEX_MODE="bad"))
+        self.assertEqual(code, 3)
+        self.assertEqual(self.reports(raw), ["state=working:app=codex", "state=error:app=codex"])
+
+    def test_timeout_reports_error(self):
+        prep = self.prepared()
+        args = self.run_args(prep, "--base", prep["base"], "--timeout", "2")
+        code, _, raw = self.on_pty(args, self.herder_env(FAKE_CODEX_MODE="sleep"))
+        self.assertEqual(code, 3)
+        self.assertEqual(self.reports(raw), ["state=working:app=codex", "state=error:app=codex"])
+
+    def test_sigterm_reports_error(self):
+        prep = self.prepared()
+        record = self.tmp / "codex-call.json"
+
+        def stop(proc):
+            deadline = time.monotonic() + 15
+            while not record.exists() and time.monotonic() < deadline:
+                time.sleep(0.1)
+            time.sleep(0.3)
+            proc.send_signal(signal.SIGTERM)
+
+        args = self.run_args(prep, "--base", prep["base"])
+        code, _, raw = self.on_pty(args, self.herder_env(FAKE_CODEX_MODE="sleep"), during=stop)
+        self.assertEqual(code, 3)
+        self.assertEqual(self.reports(raw), ["state=working:app=codex", "state=error:app=codex"])
+
+    def test_refusal_reports_error_without_working(self):
+        prep = self.prepared()
+        code, stdout, raw = self.on_pty(self.run_args(prep, "--phase", "spec"), self.herder_env())
+        self.assertEqual(code, 2, stdout)
+        self.assertEqual(self.reports(raw), ["state=error:app=codex"])
+        self.assertFalse((self.tmp / "codex-call.json").exists())
+
+    def test_no_report_without_hc_terminal_id(self):
+        prep = self.prepared()
+        code, stdout, raw = self.on_pty(self.run_args(prep, "--base", prep["base"]), self.env)
+        self.assertEqual(code, 0, stdout)
+        self.assertNotIn(b"7501", raw)
+        self.assertIn(b"fake codex is reading files", raw)
+
+    def test_output_unchanged_when_stderr_is_not_a_terminal(self):
+        def run(env):
+            prep = self.prepared()
+            r = subprocess.run(  # noqa: S603
+                self.run_args(prep, "--base", prep["base"]), env=env, capture_output=True, check=False
+            )
+            self.assertEqual(r.returncode, 0, r.stdout)
+            out = json.loads(r.stdout)
+            result = (Path(prep["worktree"]).parent / "result.json").read_bytes()
+            log = Path(out["log"]).read_bytes()
+            # paths differ between the two snapshots; everything else must be byte-for-byte equal
+            norm = lambda b: b.replace(str(Path(prep["worktree"]).parent).encode(), b"<WT>")  # noqa: E731
+            self.cli("cleanup", "--worktree", prep["worktree"])
+            self.worktrees.remove(prep["worktree"])
+            shutil.rmtree(self.repo / "openspec/changes/add-thing/codex-review", ignore_errors=True)
+            return norm(r.stdout), r.stderr, norm(result), log
+
+        plain = run(self.env)
+        in_herder = run(self.herder_env())
+        self.assertEqual(plain, in_herder)
+        self.assertNotIn(b"7501;state=working", b"".join(in_herder))
