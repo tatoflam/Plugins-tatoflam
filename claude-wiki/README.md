@@ -109,7 +109,15 @@ hook, weekly launchd job, git merge driver):
 claude-wiki/scripts/wiki-setup.sh --hook            # every host that captures sessions
 claude-wiki/scripts/wiki-setup.sh --hook --weekly   # the always-on host
 claude-wiki/scripts/wiki-setup.sh --morning         # one host: 08:00 todo digest (notify-cli profile "todo")
+claude-wiki/scripts/wiki-setup.sh --autopull        # the host where Big Chief lives: every 5 min
 ```
+
+`--autopull` runs `vault-autopull.sh`: it fast-forwards the vault (never
+reset / stash / merge; it only logs when it cannot, and tells Big Chief once
+after 3 failures in a row) and announces each new
+`01_inbox/big-chief/*.md` (except README.md) once with `hc send big-chief`.
+Log: `~/Library/Logs/com.tatoflam.vault-autopull.log`; announced paths:
+`~/.local/state/big-chief/inbox-seen.txt`.
 
 Host-local config (never committed): `~/.claude/wiki/config/capture.conf`
 (allow/deny cwd prefixes, fail-closed), `push.conf` (vault visibility for

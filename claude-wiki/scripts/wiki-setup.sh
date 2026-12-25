@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Idempotent per-host setup for claude-wiki.
 #
-#   wiki-setup.sh [--hook] [--weekly] [--morning] [--vault-visibility PRIVATE]
+#   wiki-setup.sh [--hook] [--weekly] [--morning] [--autopull] [--vault-visibility PRIVATE]
 #
 #   (always)   ~/.claude/wiki/{state,config,hooks}, merge.regen driver in the vault
 #   --hook     symlink ~/.claude/wiki/hooks/auto-ingest-push.sh → this plugin's copy,
@@ -10,6 +10,10 @@
 #   --weekly   install launchd job com.tatoflam.wiki-weekly (Sunday 08:00 local time)
 #   --morning  install launchd job com.tatoflam.todo-morning (daily 08:00): today's
 #              todo digest via notify-cli (profile "todo" in ~/.config/notify-cli/config.yaml)
+#   --autopull install launchd job com.tatoflam.vault-autopull (every 5 minutes):
+#              fast-forward the vault and announce 01_inbox/big-chief/ via hc.
+#              Only for the host where Big Chief lives; replaces a job of the
+#              same name
 #   --vault-visibility V
 #              record the vault's GitHub visibility for hosts without gh
 #              (verify it with `gh repo view` on a host that has gh first)
@@ -26,13 +30,15 @@ VAULT="${WIKI_VAULT:-${HOME}/repo/github/tatoflam/v}"
 SETTINGS="${HOME}/.claude/settings.json"
 PLIST="${HOME}/Library/LaunchAgents/com.tatoflam.wiki-weekly.plist"
 MORNING_PLIST="${HOME}/Library/LaunchAgents/com.tatoflam.todo-morning.plist"
+AUTOPULL_PLIST="${HOME}/Library/LaunchAgents/com.tatoflam.vault-autopull.plist"
 
-HOOK=0; WEEKLY=0; MORNING=0; VIS=""
+HOOK=0; WEEKLY=0; MORNING=0; AUTOPULL=0; VIS=""
 while (( $# )); do
   case "$1" in
     --hook) HOOK=1 ;;
     --weekly) WEEKLY=1 ;;
     --morning) MORNING=1 ;;
+    --autopull) AUTOPULL=1 ;;
     --vault-visibility) VIS="$2"; shift ;;
     *) echo "unknown arg: $1"; exit 2 ;;
   esac
@@ -137,4 +143,32 @@ EOF
   launchctl print "gui/$(id -u)/com.tatoflam.todo-morning" >/dev/null && echo "ok   launchd com.tatoflam.todo-morning (daily 08:00 $(date +%Z))"
   grep -q '^  todo:' "${HOME}/.config/notify-cli/config.yaml" 2>/dev/null \
     || echo "WARN notify-cli profile 'todo' missing in ~/.config/notify-cli/config.yaml"
+fi
+
+if (( AUTOPULL )); then
+  autopull_log="${HOME}/Library/Logs/com.tatoflam.vault-autopull.log"
+  mkdir -p "$(dirname "${AUTOPULL_PLIST}")" "$(dirname "${autopull_log}")"
+  cat > "${AUTOPULL_PLIST}" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.tatoflam.vault-autopull</string>
+  <key>ProgramArguments</key>
+  <array><string>/bin/bash</string><string>${HERE}/vault-autopull.sh</string></array>
+  <key>StartInterval</key><integer>300</integer>
+  <key>RunAtLoad</key><true/>
+  <key>EnvironmentVariables</key>
+  <dict><key>HOME</key><string>${HOME}</string><key>LANG</key><string>ja_JP.UTF-8</string></dict>
+  <key>StandardOutPath</key><string>${autopull_log}</string>
+  <key>StandardErrorPath</key><string>${autopull_log}</string>
+</dict>
+</plist>
+EOF
+  launchctl bootout "gui/$(id -u)/com.tatoflam.vault-autopull" 2>/dev/null || true
+  for i in 1 2 3 4 5; do
+    launchctl bootstrap "gui/$(id -u)" "${AUTOPULL_PLIST}" 2>/dev/null && break
+    sleep 3
+  done
+  launchctl print "gui/$(id -u)/com.tatoflam.vault-autopull" >/dev/null && echo "ok   launchd com.tatoflam.vault-autopull (every 5 min, log ${autopull_log})"
 fi
