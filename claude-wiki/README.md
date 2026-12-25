@@ -115,7 +115,8 @@ claude-wiki/scripts/wiki-setup.sh --autopull        # the host where Big Chief l
 `--autopull` runs `vault-autopull.sh`: it fast-forwards the vault (never
 reset / stash / merge; it only logs when it cannot, and tells Big Chief once
 after 3 failures in a row) and announces each new
-`01_inbox/big-chief/*.md` (except README.md) once with `hc send big-chief`.
+`01_inbox/to-bigchief/*.md` (except README.md) once with `hc send big-chief`.
+Files that still land in the old `01_inbox/big-chief/` are announced as misplaced.
 Log: `~/Library/Logs/com.tatoflam.vault-autopull.log`; announced paths:
 `~/.local/state/big-chief/inbox-seen.txt`.
 

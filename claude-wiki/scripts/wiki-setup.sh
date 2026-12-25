@@ -11,7 +11,7 @@
 #   --morning  install launchd job com.tatoflam.todo-morning (daily 08:00): today's
 #              todo digest via notify-cli (profile "todo" in ~/.config/notify-cli/config.yaml)
 #   --autopull install launchd job com.tatoflam.vault-autopull (every 5 minutes):
-#              fast-forward the vault and announce 01_inbox/big-chief/ via hc.
+#              fast-forward the vault and announce 01_inbox/to-bigchief/ via hc.
 #              Only for the host where Big Chief lives; replaces a job of the
 #              same name
 #   --vault-visibility V

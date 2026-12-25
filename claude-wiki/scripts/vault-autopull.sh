@@ -8,9 +8,11 @@
 #      commit: Big Chief and its children work and commit in this same tree.
 #      When it cannot move forward it changes nothing and logs why. After
 #      FAIL_LIMIT failures in a row Big Chief is told once (until a success).
-#   2. Every 01_inbox/big-chief/*.md (except README.md) not announced yet is
+#   2. Every 01_inbox/to-bigchief/*.md (except README.md) not announced yet is
 #      announced once with `hc send`, whether it came by pull or was put there
 #      locally. Processing and moving the files is Big Chief's job.
+#      The folder was called 01_inbox/big-chief/ until 2026-12-25; files that
+#      still land there are announced too, marked as misplaced.
 #
 # Announced paths are kept in inbox-seen.txt by path: a later file with the
 # same name is not announced again.
@@ -23,7 +25,8 @@ STATE="${BIG_CHIEF_STATE_DIR:-${HOME}/.local/state/big-chief}"
 HC="${HC_BIN:-${HOME}/.local/bin/hc}"
 TARGET="${BIG_CHIEF_TERMINAL:-big-chief}"
 BRANCH="main"
-INBOX="01_inbox/big-chief"
+INBOX="01_inbox/to-bigchief"
+OLD_INBOX="01_inbox/big-chief"
 SEEN="${STATE}/inbox-seen.txt"
 FAILS="${STATE}/vault-autopull.fails"          # failures in a row
 FAIL_TOLD="${STATE}/vault-autopull.fail-told"  # exists once Big Chief was told
@@ -83,19 +86,19 @@ pull_vault() {
   if [[ "${before}" == "${after}" ]]; then echo "no change (${after})"; else echo "updated ${before}..${after}"; fi
 }
 
-announce_inbox() {
+announce_inbox() {   # $1 = folder, $2 = text before the path
   local path rel
-  [[ -d "${VAULT}/${INBOX}" ]] || return 0
+  [[ -d "${VAULT}/$1" ]] || return 0
   while IFS= read -r -d '' path; do
-    rel="${INBOX}/${path##*/}"
+    rel="$1/${path##*/}"
     # The name is typed into a terminal and stored one per line.
     if [[ "${rel}" == *[[:cntrl:]]* ]]; then log "inbox: ignored a file name with control characters"; continue; fi
     grep -Fxq -- "${rel}" "${SEEN}" && continue
-    if tell "【Inbox】${rel}"; then
+    if tell "$2${rel}"; then
       printf '%s\n' "${rel}" >> "${SEEN}"
       log "inbox: announced ${rel}"
     fi
-  done < <(find "${VAULT}/${INBOX}" -maxdepth 1 -type f -name '*.md' ! -name 'README.md' ! -name '.*' -print0)
+  done < <(find "${VAULT}/$1" -maxdepth 1 -type f -name '*.md' ! -name 'README.md' ! -name '.*' -print0)
 }
 
 mkdir -p "${STATE}"
@@ -123,5 +126,6 @@ case "${rc}" in
     fi ;;
 esac
 
-announce_inbox
+announce_inbox "${INBOX}" "【Inbox】"
+announce_inbox "${OLD_INBOX}" "【Inbox】旧フォルダに置かれた: "
 exit 0

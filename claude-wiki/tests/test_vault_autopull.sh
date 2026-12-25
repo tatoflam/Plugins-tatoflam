@@ -15,8 +15,8 @@ chmod +x "${HC_BIN}"; touch "${SENT}"; mkdir -p "${WIKI_STATE_DIR}"
 
 git init -q --bare "${T}/origin.git"
 git clone -q "${T}/origin.git" "${T}/muse" 2>/dev/null
-mkdir -p "${T}/muse/01_inbox/big-chief"
-echo r > "${T}/muse/01_inbox/big-chief/README.md"; echo a > "${T}/muse/a.md"
+mkdir -p "${T}/muse/01_inbox/to-bigchief"
+echo r > "${T}/muse/01_inbox/to-bigchief/README.md"; echo a > "${T}/muse/a.md"
 muse() { git -C "${T}/muse" add -A; git -C "${T}/muse" commit -qm "$1"; git -C "${T}/muse" push -q origin main; }
 muse init
 git clone -q "${T}/origin.git" "${WIKI_VAULT}"
@@ -29,22 +29,26 @@ head_of() { git -C "$1" rev-parse HEAD; }
 
 run; check "up to date, README is not announced" '[[ "${OUT}" == *"no change"* && $(sent) == 0 ]]'
 
-echo x > "${T}/muse/01_inbox/big-chief/依頼 1.md"; muse r1
+echo x > "${T}/muse/01_inbox/to-bigchief/依頼 1.md"; muse r1
 echo dirty >> "${WIKI_VAULT}/a.md"; echo u > "${WIKI_VAULT}/untracked.txt"
 run; check "fast-forwards with unrelated local changes kept" '[[ "${OUT}" == *updated* && "$(tail -1 "${WIKI_VAULT}/a.md")" == dirty && -e "${WIKI_VAULT}/untracked.txt" ]]'
-check "pulled request announced with its path" '[[ "$(cat "${SENT}")" == "send big-chief 【Inbox】01_inbox/big-chief/依頼 1.md" ]]'
+check "pulled request announced with its path" '[[ "$(cat "${SENT}")" == "send big-chief 【Inbox】01_inbox/to-bigchief/依頼 1.md" ]]'
 run; check "not announced twice" '[[ $(sent) == 1 ]]'
 
-echo y > "${WIKI_VAULT}/01_inbox/big-chief/local.md"; touch "${HC_FAIL}"
+echo y > "${WIKI_VAULT}/01_inbox/to-bigchief/local.md"; touch "${HC_FAIL}"
 run; check "failed send is not recorded" '! grep -q local.md "${BIG_CHIEF_STATE_DIR}/inbox-seen.txt"'
 rm "${HC_FAIL}"
 run; run; check "local file announced once after a failed send" '[[ $(grep -c local.md "${SENT}") == 1 ]]'
 
+mkdir -p "${WIKI_VAULT}/01_inbox/big-chief"; echo r > "${WIKI_VAULT}/01_inbox/big-chief/README.md"
+cp "${WIKI_VAULT}/01_inbox/to-bigchief/local.md" "${WIKI_VAULT}/01_inbox/big-chief/local.md"
+run; run; check "old folder: announced once as misplaced, README ignored" '[[ $(grep -Fxc "send big-chief 【Inbox】旧フォルダに置かれた: 01_inbox/big-chief/local.md" "${SENT}") == 1 && $(sent) == 3 ]]'
+
 echo theirs >> "${T}/muse/a.md"; muse conflict; before="$(head_of "${WIKI_VAULT}")"
-run; run; check "conflict with local changes: nothing moves, silent twice" '[[ "$(head_of "${WIKI_VAULT}")" == "${before}" && "$(tail -1 "${WIKI_VAULT}/a.md")" == dirty && $(sent) == 2 ]]'
+run; run; check "conflict with local changes: nothing moves, silent twice" '[[ "$(head_of "${WIKI_VAULT}")" == "${before}" && "$(tail -1 "${WIKI_VAULT}/a.md")" == dirty && $(sent) == 3 ]]'
 touch "${HC_FAIL}"; run; rm "${HC_FAIL}"
 check "third failure, send fails: not marked as told" '[[ ! -e "${BIG_CHIEF_STATE_DIR}/vault-autopull.fail-told" ]]'
-run; run; check "failures told exactly once" '[[ $(grep -c "【Inbox】v の自動 pull が 4 回失敗" "${SENT}") == 1 && $(sent) == 3 ]]'
+run; run; check "failures told exactly once" '[[ $(grep -c "【Inbox】v の自動 pull が 4 回失敗" "${SENT}") == 1 && $(sent) == 4 ]]'
 git -C "${WIKI_VAULT}" checkout -q -- a.md
 run; check "success resets the counter" '[[ "${OUT}" == *updated* && ! -e "${BIG_CHIEF_STATE_DIR}/vault-autopull.fails" && ! -e "${BIG_CHIEF_STATE_DIR}/vault-autopull.fail-told" ]]'
 
