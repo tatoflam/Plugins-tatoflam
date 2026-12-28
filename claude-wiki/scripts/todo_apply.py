@@ -94,7 +94,7 @@ def log(msg):
 # ---------------------------------------------------------------- git
 
 def git(repo, *args, ok=(0,), inp=None):
-    cmd = ["git"] + (["-C", repo] if repo else []) + ["-c", "core.quotePath=false", *args]
+    cmd = ["git"] + (["-C", repo] if repo else []) + ["-c", "core.quotePath=false", "-c", "core.symlinks=false", *args]
     try:
         p = subprocess.run(cmd, input=inp, capture_output=True, text=True, encoding="utf-8", timeout=180)
     except subprocess.TimeoutExpired:
@@ -134,13 +134,21 @@ def blob(repo, path):
     return git(repo, "rev-parse", "-q", "--verify", f"HEAD:{path}", ok=(0, 1)).strip()
 
 
+def inside(repo, path):
+    """Full path, refusing anything that leaves the clone through a link."""
+    full = os.path.join(repo, path)
+    if os.path.realpath(full) != os.path.join(os.path.realpath(repo), path):
+        raise RuntimeError(f"not a plain path in the clone: {path}")
+    return full
+
+
 def read(repo, path):
-    with open(os.path.join(repo, path), encoding="utf-8", newline="") as f:
+    with open(inside(repo, path), encoding="utf-8", newline="") as f:
         return f.read()
 
 
 def write(repo, path, text):
-    full = os.path.join(repo, path)
+    full = inside(repo, path)
     os.makedirs(os.path.dirname(full), exist_ok=True)
     with open(full, "w", encoding="utf-8", newline="") as f:
         f.write(text)
@@ -152,7 +160,7 @@ def _no_dup(pairs):
     d = {}
     for k, v in pairs:
         if k in d:
-            raise Rejected(f"キー {k} が 2 回ある")
+            raise Rejected(f"キー {k[:40]!r} が 2 回ある")
         d[k] = v
     return d
 
@@ -664,9 +672,6 @@ def vault_is_private():
 
 
 def publish_snapshot(enabled):
-    if not vault_is_private():
-        log("snapshot: skipped, vault visibility is not recorded as PRIVATE")
-        return
     sync(TODO, TODO_SRC)
     t = now()
     body = render_snapshot(enabled, t.astimezone(JST).date())
@@ -760,6 +765,12 @@ def pending():
 
 
 def run():
+    # Replies and the snapshot both carry todo text.
+    if not vault_is_private():
+        log("stopped: vault visibility is not recorded as PRIVATE")
+        notice("visibility", "【todo-apply】v が private と記録されていないので止まっている（~/.claude/wiki/config/push.conf）")
+        return
+    drop_notice("visibility")
     enabled = push_enabled()
     sync(TODO, TODO_SRC)
     # Second lock on the door: without push=on even a bug cannot push.
@@ -779,7 +790,8 @@ def run():
             continue
         send_reply(name, out)
         if out["status"] == "rejected":
-            notice(f"rejected:{name}", f"【todo-apply】Muse の依頼 {name} を拒否した: {out['reason'][:200]}")
+            # Goes into an agent's terminal: only the checked name, never text from the request.
+            notice(f"rejected:{name}", f"【todo-apply】Muse の依頼 {name} を拒否した。理由は {reply_name(name)}")
     publish_snapshot(enabled)
     log(f"ok: {len(names)} request(s), push {'on' if enabled else 'off'}")
 

@@ -372,10 +372,32 @@ class Running(Base):
         for x in ("**無い**", "## 20261019-1101.md", "提案: 20261228-0103.md", self.base("20261019-1101.md")):
             self.assertIn(x, s)
 
-    def test_public_vault_gets_no_snapshot(self):
+    def test_public_vault_gets_nothing(self):
+        self.request(st(["見出しD", "項目D1"], "done"))
         self.w("push.conf", "vault_visibility=PUBLIC\n")
+        h, v = self.head(), self.head("v")
         self.run_()
-        self.assertFalse(os.path.exists(f"{self.t}/v/01_inbox/to-muse/todo-snapshot.md"))
+        self.run_()
+        self.assertEqual((self.head(), self.head("v"), len(self.sent())), (h, v, 1))
+
+    def test_request_text_never_reaches_the_terminal(self):
+        self.request(raw='```json\n{"EVIL\\nx": 1, "EVIL\\nx": 2}\n```\n')
+        self.run_()
+        self.assertEqual(len(self.sent()), 1)
+        self.assertNotIn("EVIL", self.r("sent"))
+        self.assertIn("EVIL", self.reply()[1])
+
+    def test_symlinks_are_not_followed(self):
+        self.w("victim", "keep\n")
+        os.symlink(f"{self.t}/victim", f"{self.t}/v/01_inbox/to-muse/todo-snapshot.md")
+        self.push("v")
+        self.run_()
+        self.assertEqual(self.r("victim"), "keep\n")
+        os.symlink(self.t, f"{self.t}/state/v/link")
+        ta_dir = f"{self.t}/state/v"
+        with self.assertRaises(RuntimeError):
+            ta.write(ta_dir, "link/victim", "x")
+        self.assertEqual(self.r("victim"), "keep\n")
 
 
 class Edit(unittest.TestCase):
