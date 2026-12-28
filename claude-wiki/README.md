@@ -110,7 +110,17 @@ claude-wiki/scripts/wiki-setup.sh --hook            # every host that captures s
 claude-wiki/scripts/wiki-setup.sh --hook --weekly   # the always-on host
 claude-wiki/scripts/wiki-setup.sh --morning         # one host: 08:00 todo digest (notify-cli profile "todo")
 claude-wiki/scripts/wiki-setup.sh --autopull        # the host where Big Chief lives: every 5 min
+claude-wiki/scripts/wiki-setup.sh --todo-apply      # one host: apply confirmed todo changes, every 5 min
 ```
+
+`--todo-apply` runs `todo_apply.py`: it applies the todo changes the user
+confirmed (requests in `01_inbox/to-bigchief/*-muse-todo-{am,pm}.md`) to the
+week files, answers in `01_inbox/to-muse/`, and publishes a snapshot of the
+week file there. It works in its own clones under `~/.local/state/todo-apply/`
+and does **not** push to the todo repo until
+`~/.claude/wiki/config/todo-apply.conf` contains the line `push=on`. Try it
+with `scripts/todo-apply.sh --dry-run`. Log:
+`~/Library/Logs/com.tatoflam.todo-apply.log`.
 
 `--autopull` runs `vault-autopull.sh`: it fast-forwards the vault (never
 reset / stash / merge; it only logs when it cannot, and tells Big Chief once

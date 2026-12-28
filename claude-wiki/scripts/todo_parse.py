@@ -10,6 +10,16 @@ Optional conventions understood (none are required):
   (〆10/15)        due date
   - [x] ...       done (also `~~text~~`)
   ⭐ / ⭐️          starred
+  ... (進行)       in progress  \
+  ... (12/29済)    done          > state marks, only at the very end of the line
+  ... (保留)       on hold      /
+
+The state marks are defined here once (STATE_*, set_state_mark) and shared by
+todo_apply.py and todo_today.py. normalize() strips them, so marking an item
+does not reset its age or that of its children.
+
+Bullets under `## Daily Todo` are one-day notes, not plan items: they are left
+out of the output (todo_today.py reads that section by itself).
 
 Item identity across weeks = normalized path. `first_seen` is the start of
 the contiguous run of weeks (ending at the target week) in which the item
@@ -40,6 +50,10 @@ BULLET_RE = re.compile(r"^(\s*)[-*+]\s+(.*\S)?\s*$")
 DUE_RE = re.compile(r"[（(]\s*〆\s*(\d{1,2})/(\d{1,2})\s*[)）]")
 UNTIL_RE = re.compile(r"(\d{1,2})/(\d{1,2})\s*まで")
 DATE_RE = re.compile(r"(?<![\d/])(\d{1,2})/(\d{1,2})(?![\d/])")
+STATE_DONE_RE = re.compile(r"\s*[（(](\d{1,2})/(\d{1,2})済[)）]\s*$")
+STATE_DOING_RE = re.compile(r"\s*[（(]進行[)）]\s*$")
+STATE_HOLD_RE = re.compile(r"\s*[（(]保留[)）]\s*$")
+DAILY_AREA = "Daily Todo"
 STAR = "⭐"
 SEP = " › "
 
@@ -81,8 +95,40 @@ def pick_week(weeks, date=None, file=None):
     return earlier[-1]
 
 
+def strip_state(text):
+    """Text without its state mark (trailing mark, `[x]`, `~~...~~`)."""
+    t = re.sub(r"^\[[ xX]\]\s*", "", text.strip())
+    if len(t) > 4 and t.startswith("~~") and t.endswith("~~"):
+        t = t[2:-2].strip()
+    for rx in (STATE_DONE_RE, STATE_DOING_RE, STATE_HOLD_RE):
+        t = rx.sub("", t)
+    return t
+
+
+def get_state(text):
+    t = text.strip()
+    if re.match(r"^\[[xX]\]", t) or (t.startswith("~~") and t.endswith("~~")) or STATE_DONE_RE.search(t):
+        return "done"
+    if STATE_DOING_RE.search(t):
+        return "doing"
+    if STATE_HOLD_RE.search(t):
+        return "hold"
+    return "todo"
+
+
+def set_state_mark(text, state, day=None):
+    """`day` (datetime.date) is written into the done mark."""
+    t = strip_state(text)
+    if state == "todo":
+        return t
+    if state == "done":
+        return f"{t} ({day.month}/{day.day}済)"
+    return t + {"doing": " (進行)", "hold": " (保留)"}[state]
+
+
 def normalize(text):
-    t = text.replace("️", "").replace(STAR, "")
+    t = strip_state(text)
+    t = t.replace("️", "").replace(STAR, "")
     t = re.sub(r"^\[[ xX]\]\s*", "", t)
     t = t.replace("~~", "")
     t = DUE_RE.sub("", t)
@@ -105,53 +151,62 @@ def resolve_md(md, week_start):
 
 
 def parse_file(path, week_start):
+    with open(path, encoding="utf-8") as f:
+        return parse_lines(f, week_start)
+
+
+def parse_lines(lines, week_start):
     items = []
     stack = []  # [(indent, text)]
     section = None
-    with open(path, encoding="utf-8") as f:
-        for lineno, raw in enumerate(f, 1):
-            line = raw.rstrip("\n")
-            if line.startswith("#"):
-                section = line.lstrip("#").strip()
-                stack = []
-                continue
-            m = BULLET_RE.match(line)
-            if not m:
-                continue
-            indent = len(m.group(1).expandtabs(2))
-            text = (m.group(2) or "").strip()
-            while stack and stack[-1][0] >= indent:
-                stack.pop()
-            if not text:
-                continue
-            stack.append((indent, text))
-            ptexts = [t for _, t in stack]
-            done = bool(re.match(r"^\[[xX]\]", text)) or (text.startswith("~~") and text.rstrip().endswith("~~"))
-            due = None
-            m_due = DUE_RE.search(text) or UNTIL_RE.search(text)
-            if m_due:
-                due = resolve_md((int(m_due.group(1)), int(m_due.group(2))), week_start)
-            dates = []
-            for dm in DATE_RE.finditer(DUE_RE.sub("", text)):
-                try:
-                    r = resolve_md((int(dm.group(1)), int(dm.group(2))), week_start)
-                except Exception:
-                    r = None
-                if r:
-                    dates.append(r.isoformat())
-            items.append({
-                "id": SEP.join(ptexts),
-                "path": ptexts,
-                "text": text,
-                "depth": len(ptexts) - 1,
-                "section": section,
-                "line": lineno,
-                "star": STAR in text,
-                "done": done,
-                "due": due.isoformat() if due else None,
-                "dates": dates,
-                "_key": tuple(normalize(t) for t in ptexts),
-            })
+    area = None  # last `## ` heading
+    for lineno, raw in enumerate(lines, 1):
+        line = raw.rstrip("\n")
+        if line.startswith("#"):
+            if re.match(r"^##?\s", line):
+                area = line.lstrip("#").strip()
+            section = line.lstrip("#").strip()
+            stack = []
+            continue
+        m = BULLET_RE.match(line)
+        if not m:
+            continue
+        indent = len(m.group(1).expandtabs(2))
+        text = (m.group(2) or "").strip()
+        while stack and stack[-1][0] >= indent:
+            stack.pop()
+        if not text:
+            continue
+        stack.append((indent, text))
+        ptexts = [t for _, t in stack]
+        state = get_state(text)
+        due = None
+        m_due = DUE_RE.search(text) or UNTIL_RE.search(text)
+        if m_due:
+            due = resolve_md((int(m_due.group(1)), int(m_due.group(2))), week_start)
+        dates = []
+        for dm in DATE_RE.finditer(DUE_RE.sub("", text)):
+            try:
+                r = resolve_md((int(dm.group(1)), int(dm.group(2))), week_start)
+            except Exception:
+                r = None
+            if r:
+                dates.append(r.isoformat())
+        items.append({
+            "id": SEP.join(ptexts),
+            "path": ptexts,
+            "text": text,
+            "depth": len(ptexts) - 1,
+            "section": section,
+            "area": area,
+            "line": lineno,
+            "star": STAR in text,
+            "state": state,
+            "done": state == "done",
+            "due": due.isoformat() if due else None,
+            "dates": dates,
+            "_key": tuple(normalize(t) for t in ptexts),
+        })
     return items
 
 
@@ -225,8 +280,9 @@ def main():
     date = dt.date.fromisoformat(a.date) if a.date else None
     target = pick_week(weeks, date, a.file)
 
-    parsed = {w["file"]: parse_file(os.path.join(a.todo_dir, w["file"]), w["start"]) for w in weeks
-              if w["start"] <= target["start"]}
+    parsed = {w["file"]: [i for i in parse_file(os.path.join(a.todo_dir, w["file"]), w["start"])
+                          if i["area"] != DAILY_AREA]
+              for w in weeks if w["start"] <= target["start"]}
     history = [w for w in weeks if w["start"] <= target["start"]]
 
     items = parsed[target["file"]]

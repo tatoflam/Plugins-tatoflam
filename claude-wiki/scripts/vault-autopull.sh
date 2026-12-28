@@ -14,6 +14,9 @@
 #      The folder was called 01_inbox/big-chief/ until 2026-12-25; files that
 #      still land there are announced too, marked as misplaced.
 #
+# Requests named YYYY-MM-DD-muse-todo-{am,pm}[-rN].md are handled by
+# todo_apply.py and are not announced. Any other name is.
+#
 # Announced paths are kept in inbox-seen.txt by path: a later file with the
 # same name is not announced again.
 
@@ -27,6 +30,7 @@ TARGET="${BIG_CHIEF_TERMINAL:-big-chief}"
 BRANCH="main"
 INBOX="01_inbox/to-bigchief"
 OLD_INBOX="01_inbox/big-chief"
+TODO_REQ='^[0-9]{4}-[0-9]{2}-[0-9]{2}-muse-todo-(am|pm)(-r[1-9][0-9]?)?\.md$'  # = REQ_RE in todo_apply.py
 SEEN="${STATE}/inbox-seen.txt"
 FAILS="${STATE}/vault-autopull.fails"          # failures in a row
 FAIL_TOLD="${STATE}/vault-autopull.fail-told"  # exists once Big Chief was told
@@ -93,6 +97,7 @@ announce_inbox() {   # $1 = folder, $2 = text before the path
     rel="$1/${path##*/}"
     # The name is typed into a terminal and stored one per line.
     if [[ "${rel}" == *[[:cntrl:]]* ]]; then log "inbox: ignored a file name with control characters"; continue; fi
+    [[ "$1" == "${INBOX}" && "${path##*/}" =~ ${TODO_REQ} ]] && continue
     grep -Fxq -- "${rel}" "${SEEN}" && continue
     if tell "$2${rel}"; then
       printf '%s\n' "${rel}" >> "${SEEN}"

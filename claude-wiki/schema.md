@@ -377,10 +377,18 @@ Three parts:
 - **todo repo**: `~/repo/gitlab/tatoflam/todo` (override with env
   `WIKI_TODO_DIR`). Human-owned weekly files `YYYYMMDD-MMDD.md`; the week
   comes from the filename, not the H1. Optional conventions:
-  `(〆M/D)` due, `- [x]` / `~~…~~` done, ⭐ = priority.
-- **Read-only, except proposals.** Skills never create, edit or delete
-  existing todo files. The only write is a new file under
-  `<todo>/_proposals/` by `/wiki-weekly`.
+  `(〆M/D)` due, ⭐ = priority. State marks at the very end of a line:
+  `(進行)` in progress, `(M/D済)` done, `(保留)` on hold (also `- [x]` /
+  `~~…~~` done); defined once in `todo_parse.py`. One-day notes go under
+  `## Daily Todo` › `### MMDD Ddd` › `#### Todo` / `#### Done` and are not
+  plan items.
+- **Two writers besides the user, nothing else.** `/wiki-weekly` creates
+  files under `<todo>/_proposals/`. `todo_apply.py` (launchd
+  `com.tatoflam.todo-apply` on the host Mac) writes week files, but only
+  changes that carry the user's own reply, handed over by Muse in
+  `01_inbox/to-bigchief/YYYY-MM-DD-muse-todo-{am,pm}[-rN].md`. Skills and
+  sessions never edit week files or `_projects.yml` themselves.
+  `01_inbox/to-muse/todo-snapshot.md` is machine-owned.
 - **`<todo>/_projects.yml`** (human-owned) maps todo heading paths
   (` › `-separated, `*` glob, prefix match, ⭐ ignored) to vault pages
   and tags. Unmapped headings are listed in the weekly proposal.
@@ -389,7 +397,8 @@ Three parts:
   first_seen, age_weeks, star_since, star_weeks, vault, tags; plus
   `unmapped`).
 - **Matching** happens at ingest (digest `todo:`); completion is only
-  ever the user's mark — AI evidence yields `done-candidate`.
+  ever the user's mark, or one applied from the user's reply — AI
+  evidence yields `done-candidate`.
 - **Weekly** (`/wiki-weekly`, Sunday 08:00 JST on the host Mac):
   pull → ingest → distill `--unattended` → `02_diary/weekly/` →
   `<todo>/_proposals/<next week file>` → commit + push both → notify.

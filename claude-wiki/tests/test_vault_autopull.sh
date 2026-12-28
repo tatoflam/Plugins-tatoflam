@@ -40,6 +40,11 @@ run; check "failed send is not recorded" '! grep -q local.md "${BIG_CHIEF_STATE_
 rm "${HC_FAIL}"
 run; run; check "local file announced once after a failed send" '[[ $(grep -c local.md "${SENT}") == 1 ]]'
 
+D="${WIKI_VAULT}/01_inbox/to-bigchief"
+touch "${D}/2026-12-29-muse-todo-am.md" "${D}/2026-12-29-muse-todo-pm-r2.md" "${D}/2026-12-29-muse-todo-asa.md"
+run; check "todo_apply requests are not announced, a misspelt one is" '[[ $(grep -c muse-todo "${SENT}") == 1 && $(grep -c muse-todo-asa.md "${SENT}") == 1 ]]'
+rm "${D}"/2026-12-29-muse-todo-*.md; sed -i '' /muse-todo/d "${SENT}"
+
 mkdir -p "${WIKI_VAULT}/01_inbox/big-chief"; echo r > "${WIKI_VAULT}/01_inbox/big-chief/README.md"
 cp "${WIKI_VAULT}/01_inbox/to-bigchief/local.md" "${WIKI_VAULT}/01_inbox/big-chief/local.md"
 run; run; check "old folder: announced once as misplaced, README ignored" '[[ $(grep -Fxc "send big-chief 【Inbox】旧フォルダに置かれた: 01_inbox/big-chief/local.md" "${SENT}") == 1 && $(sent) == 3 ]]'

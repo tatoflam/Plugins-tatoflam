@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Idempotent per-host setup for claude-wiki.
 #
-#   wiki-setup.sh [--hook] [--weekly] [--morning] [--autopull] [--vault-visibility PRIVATE]
+#   wiki-setup.sh [--hook] [--weekly] [--morning] [--autopull] [--todo-apply] [--vault-visibility PRIVATE]
 #
 #   (always)   ~/.claude/wiki/{state,config,hooks}, merge.regen driver in the vault
 #   --hook     symlink ~/.claude/wiki/hooks/auto-ingest-push.sh → this plugin's copy,
@@ -14,11 +14,14 @@
 #              fast-forward the vault and announce 01_inbox/to-bigchief/ via hc.
 #              Only for the host where Big Chief lives; replaces a job of the
 #              same name
+#   --todo-apply install launchd job com.tatoflam.todo-apply (every 5 minutes): apply
+#              todo changes the user confirmed through Muse. One host only. Does not
+#              push to the todo repo until todo-apply.conf says push=on
 #   --vault-visibility V
 #              record the vault's GitHub visibility for hosts without gh
 #              (verify it with `gh repo view` on a host that has gh first)
 #
-# Host-specific, never committed: ~/.claude/wiki/config/{capture.conf,push.conf,weekly.conf}
+# Host-specific, never committed: ~/.claude/wiki/config/{capture.conf,push.conf,weekly.conf,todo-apply.conf}
 
 set -euo pipefail
 
@@ -31,14 +34,16 @@ SETTINGS="${HOME}/.claude/settings.json"
 PLIST="${HOME}/Library/LaunchAgents/com.tatoflam.wiki-weekly.plist"
 MORNING_PLIST="${HOME}/Library/LaunchAgents/com.tatoflam.todo-morning.plist"
 AUTOPULL_PLIST="${HOME}/Library/LaunchAgents/com.tatoflam.vault-autopull.plist"
+TODO_APPLY_PLIST="${HOME}/Library/LaunchAgents/com.tatoflam.todo-apply.plist"
 
-HOOK=0; WEEKLY=0; MORNING=0; AUTOPULL=0; VIS=""
+HOOK=0; WEEKLY=0; MORNING=0; AUTOPULL=0; TODO_APPLY=0; VIS=""
 while (( $# )); do
   case "$1" in
     --hook) HOOK=1 ;;
     --weekly) WEEKLY=1 ;;
     --morning) MORNING=1 ;;
     --autopull) AUTOPULL=1 ;;
+    --todo-apply) TODO_APPLY=1 ;;
     --vault-visibility) VIS="$2"; shift ;;
     *) echo "unknown arg: $1"; exit 2 ;;
   esac
@@ -171,4 +176,35 @@ EOF
     sleep 3
   done
   launchctl print "gui/$(id -u)/com.tatoflam.vault-autopull" >/dev/null && echo "ok   launchd com.tatoflam.vault-autopull (every 5 min, log ${autopull_log})"
+fi
+
+if (( TODO_APPLY )); then
+  todo_apply_log="${HOME}/Library/Logs/com.tatoflam.todo-apply.log"
+  mkdir -p "$(dirname "${TODO_APPLY_PLIST}")" "$(dirname "${todo_apply_log}")"
+  cat > "${TODO_APPLY_PLIST}" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.tatoflam.todo-apply</string>
+  <key>ProgramArguments</key>
+  <array><string>/bin/bash</string><string>${HERE}/todo-apply.sh</string></array>
+  <key>StartInterval</key><integer>300</integer>
+  <key>RunAtLoad</key><true/>
+  <key>EnvironmentVariables</key>
+  <dict><key>HOME</key><string>${HOME}</string><key>LANG</key><string>ja_JP.UTF-8</string></dict>
+  <key>StandardOutPath</key><string>${todo_apply_log}</string>
+  <key>StandardErrorPath</key><string>${todo_apply_log}</string>
+</dict>
+</plist>
+EOF
+  launchctl bootout "gui/$(id -u)/com.tatoflam.todo-apply" 2>/dev/null || true
+  for i in 1 2 3 4 5; do
+    launchctl bootstrap "gui/$(id -u)" "${TODO_APPLY_PLIST}" 2>/dev/null && break
+    sleep 3
+  done
+  launchctl print "gui/$(id -u)/com.tatoflam.todo-apply" >/dev/null && echo "ok   launchd com.tatoflam.todo-apply (every 5 min, log ${todo_apply_log})"
+  grep -qx 'push=on' "${WIKI}/config/todo-apply.conf" 2>/dev/null \
+    && echo "ok   todo-apply.conf push=on" \
+    || echo "NOTE pushing to the todo repo is off; put push=on in ${WIKI}/config/todo-apply.conf to start"
 fi

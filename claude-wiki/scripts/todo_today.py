@@ -10,8 +10,9 @@ Reads the week file covering DATE through todo_parse.py and prints JSON
   近日      due/mentioned date within the next --ahead days
   ⭐️        starred and not done, grouped by top-level heading
 
-Dates in the past (e.g. `10/26済`, `10/26時点`) are annotations, not events,
-and never surface. Done items (`[x]`, `~~...~~`) drop out everywhere.
+Dates in the past (e.g. `10/26時点`) are annotations, not events, and never
+surface. Done items (`(12/29済)`, `[x]`, `~~...~~`; see todo_parse.py) drop out
+everywhere, also on the day named in the mark.
 
 Usage:
   todo_today.py --todo-dir DIR [--date YYYY-MM-DD] [--ahead 7] [--text]
@@ -25,6 +26,9 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import todo_parse  # noqa: E402
+
 WD = "月火水木金土日"
 SEP = " › "
 DAY_RE = re.compile(r"^###\s+(\d{2})(\d{2})\b")
@@ -57,7 +61,8 @@ def daily_section(path, day):
                 todo = "todo" in line.lower()
                 continue
             if inside and todo and line.strip():
-                if re.match(r"^\s*[-*+]\s+(\[[xX]\]|~~)", line):
+                m = todo_parse.BULLET_RE.match(line)
+                if m and todo_parse.get_state(m.group(2) or "") == "done":
                     continue
                 out.append(line.replace("\t", "  ").rstrip())
     return out
