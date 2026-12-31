@@ -13,6 +13,7 @@ Optional conventions understood (none are required):
   ... (進行)       in progress  \
   ... (12/29済)    done          > state marks, only at the very end of the line
   ... (保留)       on hold      /
+  (Done)...        done, written by hand at the start (read, never written)
 
 The state marks are defined here once (STATE_*, set_state_mark) and shared by
 todo_apply.py and todo_today.py. normalize() strips them, so marking an item
@@ -53,6 +54,7 @@ DATE_RE = re.compile(r"(?<![\d/])(\d{1,2})/(\d{1,2})(?![\d/])")
 STATE_DONE_RE = re.compile(r"\s*[（(](\d{1,2})/(\d{1,2})済[)）]\s*$")
 STATE_DOING_RE = re.compile(r"\s*[（(]進行[)）]\s*$")
 STATE_HOLD_RE = re.compile(r"\s*[（(]保留[)）]\s*$")
+DONE_HEAD_RE = re.compile(r"^((?:⭐\ufe0f?\s*)*)[（(]done[)）]\s*", re.I)
 DAILY_AREA = "Daily Todo"
 STAR = "⭐"
 SEP = " › "
@@ -96,10 +98,11 @@ def pick_week(weeks, date=None, file=None):
 
 
 def strip_state(text):
-    """Text without its state mark (trailing mark, `[x]`, `~~...~~`)."""
+    """Text without its state mark (trailing mark, leading `(Done)`, `[x]`, `~~...~~`)."""
     t = re.sub(r"^\[[ xX]\]\s*", "", text.strip())
     if len(t) > 4 and t.startswith("~~") and t.endswith("~~"):
         t = t[2:-2].strip()
+    t = DONE_HEAD_RE.sub(r"\1", t)
     for rx in (STATE_DONE_RE, STATE_DOING_RE, STATE_HOLD_RE):
         t = rx.sub("", t)
     return t
@@ -107,7 +110,8 @@ def strip_state(text):
 
 def get_state(text):
     t = text.strip()
-    if re.match(r"^\[[xX]\]", t) or (t.startswith("~~") and t.endswith("~~")) or STATE_DONE_RE.search(t):
+    if re.match(r"^\[[xX]\]", t) or (t.startswith("~~") and t.endswith("~~")) \
+            or STATE_DONE_RE.search(t) or DONE_HEAD_RE.match(t):
         return "done"
     if STATE_DOING_RE.search(t):
         return "doing"

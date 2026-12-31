@@ -378,7 +378,8 @@ Three parts:
   `WIKI_TODO_DIR`). Human-owned weekly files `YYYYMMDD-MMDD.md`; the week
   comes from the filename, not the H1. Optional conventions:
   `(〆M/D)` due, ⭐ = priority. State marks at the very end of a line:
-  `(進行)` in progress, `(M/D済)` done, `(保留)` on hold (also `- [x]` /
+  `(進行)` in progress, `(M/D済)` done, `(保留)` on hold (also a leading
+  `(Done)`, `- [x]` /
   `~~…~~` done); defined once in `todo_parse.py`. One-day notes go under
   `## Daily Todo` › `### MMDD Ddd` › `#### Todo` / `#### Done` and are not
   plan items.

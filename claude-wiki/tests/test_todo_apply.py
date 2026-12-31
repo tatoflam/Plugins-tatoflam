@@ -430,7 +430,7 @@ class Edit(unittest.TestCase):
 class Marks(unittest.TestCase):
     def test_states(self):
         for text, state in (("a(10/26済)", "done"), ("a (進行)", "doing"), ("a（保留）", "hold"), ("[x] a", "done"),
-                            ("~~a~~", "done"), ("a (待ち)", "todo"), ("確認(4/6頃受付済)、次は4/20。", "todo"),
+                            ("~~a~~", "done"), ("(Done)a", "done"), ("⭐️(done) a", "done"), ("a (Done)の件", "todo"), ("a (待ち)", "todo"), ("確認(4/6頃受付済)、次は4/20。", "todo"),
                             ("発注（受渡未済: 甲(1x1), 乙）", "todo")):
             self.assertEqual(tp.get_state(text), state, text)
 
@@ -439,6 +439,12 @@ class Marks(unittest.TestCase):
             t = tp.set_state_mark("⭐️項目G1 (進行)", state, dt.date(2026, 12, 29))
             self.assertEqual(tp.normalize(t), tp.normalize("⭐️項目G1"))
             self.assertEqual(tp.get_state(t), state)
+
+    def test_leading_done_by_hand(self):
+        self.assertEqual(tp.normalize("⭐️(Done)項目G1"), tp.normalize("⭐️項目G1"))
+        self.assertEqual(tp.set_state_mark("⭐️(Done)項目G1", "todo"), "⭐️項目G1")
+        text, dropped = ta.new_week("# w\n\n## Weekly Plan\n\n- G\n  - (Done)G1\n  - G2\n", dt.date(2026, 12, 14), "n")
+        self.assertEqual((text, dropped), ("# n\n\n## Weekly Plan\n\n- G\n  - G2\n", ["  - (Done)G1"]))
 
     def test_age_and_morning(self):
         with tempfile.TemporaryDirectory() as d:
